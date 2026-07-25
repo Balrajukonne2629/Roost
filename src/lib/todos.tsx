@@ -1,0 +1,284 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { toast } from "sonner";
+import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/lib/auth";
+import { tasksRepository } from "@/lib/repositories/tasks.repository";
+import { networkStatusService } from "@/lib/offline/use-network-status";
+import { syncQueueManager } from "@/lib/offline/sync-queue.model";
+import { getOfflineTasks, saveOfflineTask, removeOfflineTask } from "@/lib/offline/offline-tasks-cache";
+
+export type TodoPriority = "low" | "medium" | "high";
+export type TodoStatus = "todo" | "in_progress" | "done";
+export type TodoScope = "personal" | "group";
+
+export interface Subtask { id: string; title: string; done: boolean }
+export interface TodoComment { id: string; author_id: string; body: string; created_at: string }
+export interface TodoAttachment { id: string; name: string; url: string; size?: number }
+
+export interface Todo {
+  id: string;
+  creator_id: string;
+  scope: TodoScope;
+  title: string;
+  notes: string | null;
+  priority: TodoPriority;
+  status: TodoStatus;
+  progress: number;
+  due_date: string | null;
+  position: number;
+  assignees: string[];
+  subtasks: Subtask[];
+  comments: TodoComment[];
+  attachments: TodoAttachment[];
+  created_at: string;
+  updated_at: string;
+}
+
+type NewTodo = {
+  scope: TodoScope;
+  title: string;
+  notes?: string | null;
+  priority?: TodoPriority;
+  due_date?: string | null;
+  assignees?: string[];
+  subtasks?: Subtask[];
+};
+
+interface Ctx {
+  todos: Todo[];
+  personal: Todo[];
+  group: Todo[];
+  ready: boolean;
+  create: (t: NewTodo) => Promise<Todo | null>;
+  update: (id: string, patch: Partial<Todo>) => Promise<void>;
+  remove: (id: string) => Promise<void>;
+  toggleDone: (t: Todo) => Promise<void>;
+  reorder: (scope: TodoScope, orderedIds: string[]) => Promise<void>;
+  addSubtask: (t: Todo, title: string) => Promise<void>;
+  toggleSubtask: (t: Todo, subId: string) => Promise<void>;
+  removeSubtask: (t: Todo, subId: string) => Promise<void>;
+  addComment: (t: Todo, body: string) => Promise<void>;
+}
+
+const TodoCtx = createContext<Ctx | null>(null);
+const uid = () => Math.random().toString(36).slice(2, 10);
+
+export function TodosProvider({ children }: { children: ReactNode }) {
+  const { user } = useAuth();
+  const [todos, setTodos] = useState<Todo[]>([]);
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    if (!user) { setTodos([]); setReady(false); return; }
+    let cancelled = false;
+
+    (async () => {
+      try {
+        // Fetch via TaskRepository
+        const remoteTasks = await tasksRepository.getAll({ orderBy: { field: "position", ascending: true } });
+        const offlineTasks = getOfflineTasks();
+
+        // Merge remote and offline tasks (Last Modified Wins / deduplication)
+        const taskMap = new Map<string, Todo>();
+        (remoteTasks as unknown as Todo[]).forEach((t) => taskMap.set(t.id, t));
+        offlineTasks.forEach((t) => {
+          const existing = taskMap.get(t.id);
+          if (!existing || new Date(t.updated_at) > new Date(existing.updated_at)) {
+            taskMap.set(t.id, t);
+          }
+        });
+
+        if (!cancelled) {
+          setTodos(Array.from(taskMap.values()));
+          setReady(true);
+        }
+      } catch (err) {
+        console.error("Failed to load tasks:", err);
+        // Fallback to offline tasks if query fails
+        const offline = getOfflineTasks();
+        if (!cancelled) {
+          setTodos(offline);
+          setReady(true);
+        }
+      }
+    })();
+
+    // Realtime channel for remote updates when online
+    const ch = supabase
+      .channel("todos-ch")
+      .on("postgres_changes", { event: "*", schema: "public", table: "todos" }, (payload) => {
+        setTodos((prev) => {
+          if (payload.eventType === "DELETE") return prev.filter((t) => t.id !== (payload.old as Todo).id);
+          const row = payload.new as Todo;
+          const idx = prev.findIndex((t) => t.id === row.id);
+          if (idx === -1) {
+            if (payload.eventType === "INSERT" && row.scope === "group" && row.creator_id !== user.id) {
+              toast(`New group task: ${row.title}`);
+            }
+            return [...prev, row];
+          }
+          const next = prev.slice(); next[idx] = row; return next;
+        });
+      })
+      .subscribe();
+
+    return () => { cancelled = true; supabase.removeChannel(ch); };
+  }, [user]);
+
+  const create: Ctx["create"] = useCallback(async (t) => {
+    if (!user) { toast.error("Sign in required"); return null; }
+    const maxPos = todos.filter((x) => x.scope === t.scope).reduce((m, x) => Math.max(m, x.position), 0);
+    const nowIso = new Date().toISOString();
+
+    const payload = {
+      creator_id: user.id,
+      scope: t.scope,
+      title: t.title,
+      notes: t.notes ?? null,
+      priority: t.priority ?? "medium",
+      status: "todo",
+      progress: 0,
+      due_date: t.due_date ?? null,
+      assignees: t.assignees ?? [],
+      subtasks: (t.subtasks ?? []) as unknown,
+      comments: [],
+      attachments: [],
+      position: maxPos + 1,
+      created_at: nowIso,
+      updated_at: nowIso,
+    };
+
+    if (networkStatusService.isOnline) {
+      try {
+        const created = await tasksRepository.create(payload as never);
+        const taskObj = created as unknown as Todo;
+        setTodos((prev) => [...prev.filter((x) => x.id !== taskObj.id), taskObj]);
+        return taskObj;
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : "Failed to create task");
+        return null;
+      }
+    } else {
+      // Offline mode: save locally & queue create operation
+      const localId = `local-task-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`;
+      const localTask: Todo = {
+        id: localId,
+        ...(payload as unknown as Omit<Todo, "id">),
+        subtasks: (t.subtasks ?? []) as Subtask[],
+        comments: [],
+        attachments: [],
+        status: "todo",
+        progress: 0,
+      };
+
+      saveOfflineTask(localTask);
+      syncQueueManager.enqueue("task", "create", payload as Record<string, unknown>);
+      setTodos((prev) => [...prev, localTask]);
+      toast.info("Task saved offline");
+      return localTask;
+    }
+  }, [user, todos]);
+
+  const update: Ctx["update"] = useCallback(async (id, patch) => {
+    const updatedPatch = {
+      ...patch,
+      updated_at: new Date().toISOString(),
+    };
+
+    // Optimistic UI update
+    setTodos((prev) =>
+      prev.map((t) => (t.id === id ? { ...t, ...updatedPatch } : t))
+    );
+
+    if (networkStatusService.isOnline) {
+      try {
+        await tasksRepository.update(id, updatedPatch as never);
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : "Failed to update task");
+      }
+    } else {
+      // Offline mode: update local cache & queue update operation
+      const existing = todos.find((t) => t.id === id);
+      if (existing) {
+        const updatedTask = { ...existing, ...updatedPatch };
+        saveOfflineTask(updatedTask);
+      }
+      syncQueueManager.enqueue("task", "update", { id, ...updatedPatch } as Record<string, unknown>);
+    }
+  }, [todos]);
+
+  const remove: Ctx["remove"] = useCallback(async (id) => {
+    // Optimistic UI update
+    setTodos((prev) => prev.filter((t) => t.id !== id));
+    removeOfflineTask(id);
+
+    if (networkStatusService.isOnline) {
+      try {
+        await tasksRepository.delete(id);
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : "Failed to delete task");
+      }
+    } else {
+      // Offline mode: queue delete operation
+      syncQueueManager.enqueue("task", "delete", { id });
+    }
+  }, []);
+
+  const toggleDone: Ctx["toggleDone"] = useCallback(async (t) => {
+    const next = t.status === "done" ? "todo" : "done";
+    await update(t.id, { status: next, progress: next === "done" ? 100 : t.progress });
+  }, [update]);
+
+  const reorder: Ctx["reorder"] = useCallback(async (scope, orderedIds) => {
+    setTodos((prev) => {
+      const map = new Map(prev.map((t) => [t.id, t] as const));
+      const others = prev.filter((t) => t.scope !== scope);
+      const reordered = orderedIds.map((id, i) => ({ ...(map.get(id) as Todo), position: i + 1 }));
+      return [...others, ...reordered];
+    });
+
+    for (let i = 0; i < orderedIds.length; i++) {
+      await update(orderedIds[i], { position: i + 1 });
+    }
+  }, [update]);
+
+  const addSubtask: Ctx["addSubtask"] = useCallback(async (t, title) => {
+    const next = [...t.subtasks, { id: uid(), title, done: false }];
+    await update(t.id, { subtasks: next });
+  }, [update]);
+
+  const toggleSubtask: Ctx["toggleSubtask"] = useCallback(async (t, subId) => {
+    const next = t.subtasks.map((s) => s.id === subId ? { ...s, done: !s.done } : s);
+    const doneCount = next.filter((s) => s.done).length;
+    const progress = next.length ? Math.round((doneCount / next.length) * 100) : t.progress;
+    await update(t.id, { subtasks: next, progress });
+  }, [update]);
+
+  const removeSubtask: Ctx["removeSubtask"] = useCallback(async (t, subId) => {
+    const next = t.subtasks.filter((s) => s.id !== subId);
+    await update(t.id, { subtasks: next });
+  }, [update]);
+
+  const addComment: Ctx["addComment"] = useCallback(async (t, body) => {
+    if (!user) return;
+    const next = [...t.comments, { id: uid(), author_id: user.id, body, created_at: new Date().toISOString() }];
+    await update(t.id, { comments: next });
+  }, [user, update]);
+
+  const personal = useMemo(() => todos.filter((t) => t.scope === "personal" && t.creator_id === user?.id).sort((a, b) => a.position - b.position), [todos, user]);
+  const group = useMemo(() => todos.filter((t) => t.scope === "group").sort((a, b) => a.position - b.position), [todos]);
+
+  const value: Ctx = { todos, personal, group, ready, create, update, remove, toggleDone, reorder, addSubtask, toggleSubtask, removeSubtask, addComment };
+  return <TodoCtx.Provider value={value}>{children}</TodoCtx.Provider>;
+}
+
+const FALLBACK: Ctx = {
+  todos: [], personal: [], group: [], ready: false,
+  create: async () => null, update: async () => {}, remove: async () => {},
+  toggleDone: async () => {}, reorder: async () => {},
+  addSubtask: async () => {}, toggleSubtask: async () => {}, removeSubtask: async () => {}, addComment: async () => {},
+};
+
+export function useTodos() {
+  return useContext(TodoCtx) ?? FALLBACK;
+}
