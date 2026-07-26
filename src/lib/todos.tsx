@@ -6,6 +6,8 @@ import { tasksRepository } from "@/lib/repositories/tasks.repository";
 import { networkStatusService } from "@/lib/offline/use-network-status";
 import { syncQueueManager } from "@/lib/offline/sync-queue.model";
 import { getOfflineTasks, saveOfflineTask, removeOfflineTask } from "@/lib/offline/offline-tasks-cache";
+import { notificationService } from "@/lib/services/notification.service";
+import { deterministicRemindersService } from "@/lib/services/deterministic-reminders.service";
 
 export type TodoPriority = "low" | "medium" | "high";
 export type TodoStatus = "todo" | "in_progress" | "done";
@@ -153,6 +155,25 @@ export function TodosProvider({ children }: { children: ReactNode }) {
         const created = await tasksRepository.create(payload as never);
         const taskObj = created as unknown as Todo;
         setTodos((prev) => [...prev.filter((x) => x.id !== taskObj.id), taskObj]);
+
+        // Dispatch notification & schedule reminder
+        notificationService.dispatchNotification({
+          type: "task_assigned",
+          title: "New Task Created",
+          description: `Task "${taskObj.title}" was added to your workspace.`,
+          user_id: user.id,
+          entity_type: "task",
+          entity_id: taskObj.id,
+        });
+
+        if (taskObj.due_date) {
+          deterministicRemindersService.scheduleTaskDueReminder({
+            id: taskObj.id,
+            title: taskObj.title,
+            dueDate: taskObj.due_date,
+          });
+        }
+
         return taskObj;
       } catch (error) {
         toast.error(error instanceof Error ? error.message : "Failed to create task");
@@ -227,7 +248,18 @@ export function TodosProvider({ children }: { children: ReactNode }) {
   const toggleDone: Ctx["toggleDone"] = useCallback(async (t) => {
     const next = t.status === "done" ? "todo" : "done";
     await update(t.id, { status: next, progress: next === "done" ? 100 : t.progress });
-  }, [update]);
+
+    if (next === "done" && user) {
+      notificationService.dispatchNotification({
+        type: "task_completed",
+        title: "Task Completed",
+        description: `Task "${t.title}" was marked as completed.`,
+        user_id: user.id,
+        entity_type: "task",
+        entity_id: t.id,
+      });
+    }
+  }, [update, user]);
 
   const reorder: Ctx["reorder"] = useCallback(async (scope, orderedIds) => {
     setTodos((prev) => {

@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
+import { Capacitor } from "@capacitor/core";
+import { androidLocalNotificationsService } from "@/lib/services/android-local-notifications.service";
 
 // Per-device preference for OS mention notifications. localStorage matches the
 // permission model (device-scoped) so we don't ship notifications to a browser
@@ -71,6 +73,21 @@ export interface MentionNotifyInput {
  */
 export function notifyMention(input: MentionNotifyInput): boolean {
   if (typeof window === "undefined") return false;
+
+  if (Capacitor.isNativePlatform()) {
+    androidLocalNotificationsService.scheduleLocalNotification({
+      id: input.tag || `mention-${Date.now()}`,
+      type: "team_mention",
+      title: `${input.senderName} mentioned you`,
+      description: input.preview,
+      user_id: "system",
+      read: false,
+      entity_type: "team",
+      created_at: new Date().toISOString(),
+    });
+    return true;
+  }
+
   if (!("Notification" in window)) return false;
   if (Notification.permission !== "granted") return false;
   if (!readPref()) return false;

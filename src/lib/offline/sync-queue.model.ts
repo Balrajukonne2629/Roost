@@ -16,6 +16,8 @@ export type EntityType =
   | "vault_resource"
   | (string & {});
 
+export type QueueItemStatus = "pending" | "synced" | "dead_letter";
+
 export interface SyncQueueItem {
   id: string;
   entityType: EntityType;
@@ -23,6 +25,9 @@ export interface SyncQueueItem {
   payload: Record<string, unknown>;
   createdAt: string;
   synced: boolean;
+  retryCount?: number;
+  lastError?: string;
+  status?: QueueItemStatus;
 }
 
 export interface ISyncQueue {
@@ -34,6 +39,7 @@ export interface ISyncQueue {
   getPendingItems(): SyncQueueItem[];
   getAllItems(): SyncQueueItem[];
   markSynced(id: string): void;
+  incrementRetry(id: string, errorMsg: string, maxRetries?: number): void;
   clearSynced(): void;
   removeItem(id: string): void;
 }
@@ -81,6 +87,8 @@ export class SyncQueueManager implements ISyncQueue {
       payload,
       createdAt: new Date().toISOString(),
       synced: false,
+      retryCount: 0,
+      status: "pending",
     };
 
     this.items.push(item);
@@ -89,7 +97,7 @@ export class SyncQueueManager implements ISyncQueue {
   }
 
   getPendingItems(): SyncQueueItem[] {
-    return this.items.filter((item) => !item.synced);
+    return this.items.filter((item) => !item.synced && item.status !== "dead_letter");
   }
 
   getAllItems(): SyncQueueItem[] {
@@ -100,12 +108,25 @@ export class SyncQueueManager implements ISyncQueue {
     const target = this.items.find((item) => item.id === id);
     if (target) {
       target.synced = true;
+      target.status = "synced";
+      this.saveToStorage();
+    }
+  }
+
+  incrementRetry(id: string, errorMsg: string, maxRetries = 3): void {
+    const target = this.items.find((item) => item.id === id);
+    if (target) {
+      target.retryCount = (target.retryCount || 0) + 1;
+      target.lastError = errorMsg;
+      if (target.retryCount >= maxRetries) {
+        target.status = "dead_letter";
+      }
       this.saveToStorage();
     }
   }
 
   clearSynced(): void {
-    this.items = this.items.filter((item) => !item.synced);
+    this.items = this.items.filter((item) => !item.synced && item.status !== "dead_letter");
     this.saveToStorage();
   }
 

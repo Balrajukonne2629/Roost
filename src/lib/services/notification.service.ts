@@ -3,12 +3,16 @@
  *
  * Provides central tracking for workspace notifications, unread counts,
  * realtime delivery, and persistent local caching.
+ *
+ * Creation & Persistence: Handled strictly by NotificationService & NotificationRepository.
+ * Channel Delivery: Handled by NotificationDeliveryService.
  */
 
 import { useEffect, useState } from "react";
-import { notificationRepository, type NotificationItem } from "@/lib/repositories/notification.repository";
+import { notificationRepository, type NotificationItem, type NotificationInsert } from "@/lib/repositories/notification.repository";
 import { networkStatusService } from "@/lib/offline/use-network-status";
 import { offlineNotificationCache } from "@/lib/offline/offline-notification-cache";
+import { notificationDeliveryService } from "./notification-delivery.service";
 
 export class NotificationService {
   private notifications: NotificationItem[] = [];
@@ -77,6 +81,28 @@ export class NotificationService {
     if (this.notifications.some((n) => n.id === newNotif.id)) return;
     this.notifications = [newNotif, ...this.notifications];
     this.notify();
+    // Forward to Delivery Subsystem for cross-platform delivery
+    notificationDeliveryService.deliver(newNotif);
+  }
+
+  /**
+   * Single Gateway to dispatch, persist, and deliver a workspace notification.
+   */
+  public async dispatchNotification(insert: NotificationInsert): Promise<NotificationItem> {
+    // Sanitize title and description to prevent token leakage or long payload attacks
+    const sanitizedInsert: NotificationInsert = {
+      ...insert,
+      title: (insert.title || "Notification")
+        .replace(/bearer\s+[a-zA-Z0-9\._\-]+/gi, "[REDACTED_TOKEN]")
+        .slice(0, 100),
+      description: (insert.description || "")
+        .replace(/bearer\s+[a-zA-Z0-9\._\-]+/gi, "[REDACTED_TOKEN]")
+        .slice(0, 250),
+    };
+
+    const created = await notificationRepository.create(sanitizedInsert);
+    this.handleNewNotification(created);
+    return created;
   }
 }
 
@@ -93,6 +119,7 @@ export function useNotifications(): {
   markAsRead: (id: string) => Promise<void>;
   markAllAsRead: () => Promise<void>;
   deleteNotification: (id: string) => Promise<void>;
+  dispatchNotification: (insert: NotificationInsert) => Promise<NotificationItem>;
   refresh: () => Promise<void>;
 } {
   const [notifications, setNotifications] = useState<NotificationItem[]>(() => notificationService.getNotifications());
@@ -125,6 +152,7 @@ export function useNotifications(): {
     markAsRead: (id) => notificationService.markAsRead(id),
     markAllAsRead: () => notificationService.markAllAsRead(),
     deleteNotification: (id) => notificationService.deleteNotification(id),
+    dispatchNotification: (insert) => notificationService.dispatchNotification(insert),
     refresh: () => notificationService.refresh(),
   };
 }

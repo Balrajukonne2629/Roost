@@ -46,7 +46,16 @@ export function ProjectsProvider({ children }: { children: ReactNode }) {
     (async () => {
       const { data, error } = await supabase.from("projects").select("*").order("created_at", { ascending: false });
       if (error) {
-        console.error("Error fetching projects:", error);
+        const isTableMissing = error.code === "PGRST116" || error.code === "42P01" || error.message?.includes("does not exist") || (error as any).status === 404;
+        if (isTableMissing) {
+          console.warn("Supabase 'projects' table not found. Falling back to offline/empty state.");
+          if (!cancelled) {
+            setProjects([]);
+            setReady(true);
+          }
+        } else {
+          console.error("Error fetching projects:", error);
+        }
         return;
       }
       if (!cancelled && data) {

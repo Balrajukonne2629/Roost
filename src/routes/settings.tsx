@@ -11,7 +11,8 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Moon, Sun, LogOut, Save, Upload, Bell, BellOff } from "lucide-react";
 import { toast } from "sonner";
 import { colorForId, initialsFromName } from "@/lib/auth";
-import { useMentionNotifications } from "@/lib/notifications";
+import { Switch } from "@/components/ui/switch";
+import { notificationPreferencesService, type NotificationPreferences } from "@/lib/services/notification-preferences.service";
 
 export const Route = createFileRoute("/settings")({
   head: () => ({
@@ -30,7 +31,6 @@ export const Route = createFileRoute("/settings")({
 function SettingsPage() {
   const { user, profile, refreshProfile, signOut, updatePassword } = useAuth();
   const { theme, toggle } = useTheme();
-  const mentions = useMentionNotifications();
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
 
@@ -43,6 +43,13 @@ function SettingsPage() {
   const [daily, setDaily] = useState<number>(profile?.daily_goal_hours ?? 6);
   const [weekly, setWeekly] = useState<number>(profile?.weekly_goal_hours ?? 35);
   const [newPass, setNewPass] = useState("");
+  const [notifPrefs, setNotifPrefs] = useState<NotificationPreferences>(() => notificationPreferencesService.getPreferences());
+
+  const updateNotifPref = (key: keyof NotificationPreferences, value: boolean) => {
+    const updated = notificationPreferencesService.updatePreferences({ [key]: value });
+    setNotifPrefs(updated);
+    toast.success("Notification preferences saved");
+  };
 
   const displayName = fullName || user?.email || "You";
   const initials = initialsFromName(displayName);
@@ -157,45 +164,91 @@ function SettingsPage() {
         </div>
       </div>
 
-      <div className="hive-card p-4">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <div className="text-[12.5px] font-medium">Mention notifications</div>
-            <div className="text-[11.5px] text-muted-foreground mt-0.5">
-              Get a desktop notification when someone <span className="font-mono">@mentions</span> you and Hive isn't focused.
-              {mentions.permission === "unsupported" && " Your browser doesn't support notifications."}
-              {mentions.permission === "denied" && " You blocked notifications for this site — re-enable them in your browser's site settings."}
-              {mentions.permission === "default" && " Requires one-time browser permission."}
-              {mentions.permission === "granted" && !mentions.enabled && " Permission granted — turn on to start receiving alerts."}
-              {mentions.permission === "granted" && mentions.enabled && " Enabled on this device. Alerts fire while your browser is running, even when Hive isn't the active tab."}
+
+      <div className="hive-card p-4 space-y-4">
+        <div>
+          <div className="text-[13px] font-semibold">Notification Preferences</div>
+          <div className="text-[11.5px] text-muted-foreground">Manage which events and channels send you notifications.</div>
+        </div>
+
+        {/* Categories */}
+        <div className="space-y-2.5 pt-1">
+          <div className="text-[11px] uppercase tracking-wider text-muted-foreground font-medium">Categories</div>
+          
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="flex items-center justify-between p-2.5 rounded-lg border bg-muted/20">
+              <div>
+                <div className="text-[12px] font-medium">Tasks</div>
+                <div className="text-[10.5px] text-muted-foreground">Task assignments & due dates</div>
+              </div>
+              <Switch checked={notifPrefs.tasks} onCheckedChange={(v) => updateNotifPref("tasks", v)} />
+            </div>
+
+            <div className="flex items-center justify-between p-2.5 rounded-lg border bg-muted/20">
+              <div>
+                <div className="text-[12px] font-medium">Study & Goals</div>
+                <div className="text-[10.5px] text-muted-foreground">Session completes & goal progress</div>
+              </div>
+              <Switch checked={notifPrefs.study} onCheckedChange={(v) => updateNotifPref("study", v)} />
+            </div>
+
+            <div className="flex items-center justify-between p-2.5 rounded-lg border bg-muted/20">
+              <div>
+                <div className="text-[12px] font-medium">Calendar</div>
+                <div className="text-[10.5px] text-muted-foreground">Event reminders & schedule changes</div>
+              </div>
+              <Switch checked={notifPrefs.calendar} onCheckedChange={(v) => updateNotifPref("calendar", v)} />
+            </div>
+
+            <div className="flex items-center justify-between p-2.5 rounded-lg border bg-muted/20">
+              <div>
+                <div className="text-[12px] font-medium">Resources</div>
+                <div className="text-[10.5px] text-muted-foreground">Knowledge Vault uploads</div>
+              </div>
+              <Switch checked={notifPrefs.resources} onCheckedChange={(v) => updateNotifPref("resources", v)} />
+            </div>
+
+            <div className="flex items-center justify-between p-2.5 rounded-lg border bg-muted/20">
+              <div>
+                <div className="text-[12px] font-medium">Team Activity</div>
+                <div className="text-[10.5px] text-muted-foreground">Teammate logins & study starts</div>
+              </div>
+              <Switch checked={notifPrefs.team} onCheckedChange={(v) => updateNotifPref("team", v)} />
+            </div>
+
+            <div className="flex items-center justify-between p-2.5 rounded-lg border bg-muted/20">
+              <div>
+                <div className="text-[12px] font-medium">Announcements</div>
+                <div className="text-[10.5px] text-muted-foreground">Workspace-wide posts</div>
+              </div>
+              <Switch checked={notifPrefs.announcements} onCheckedChange={(v) => updateNotifPref("announcements", v)} />
             </div>
           </div>
-          {mentions.permission === "granted" && mentions.enabled ? (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => { mentions.disable(); toast.success("Mention alerts disabled on this device"); }}
-              className="h-8 gap-1.5 text-[12.5px] shrink-0"
-            >
-              <BellOff className="w-3.5 h-3.5" /> Disable
-            </Button>
-          ) : (
-            <Button
-              size="sm"
-              disabled={mentions.permission === "unsupported" || mentions.permission === "denied"}
-              onClick={async () => {
-                const result = await mentions.enable();
-                if (result === "granted") toast.success("Mention alerts enabled on this device");
-                else if (result === "denied") toast.error("Permission denied — enable notifications in browser settings");
-              }}
-              className="h-8 gap-1.5 text-[12.5px] shrink-0"
-            >
-              <Bell className="w-3.5 h-3.5" /> Enable
-            </Button>
-          )}
+        </div>
+
+        {/* Delivery Channels */}
+        <div className="space-y-2.5 pt-2 border-t">
+          <div className="text-[11px] uppercase tracking-wider text-muted-foreground font-medium">Delivery Channels</div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="flex items-center justify-between p-2.5 rounded-lg border bg-muted/20">
+              <div>
+                <div className="text-[12px] font-medium">Android System Tray</div>
+                <div className="text-[10.5px] text-muted-foreground">Native local notifications</div>
+              </div>
+              <Switch checked={notifPrefs.androidEnabled} onCheckedChange={(v) => updateNotifPref("androidEnabled", v)} />
+            </div>
+
+            <div className="flex items-center justify-between p-2.5 rounded-lg border bg-muted/20">
+              <div>
+                <div className="text-[12px] font-medium">Sound</div>
+                <div className="text-[10.5px] text-muted-foreground">Play notification alert sound</div>
+              </div>
+              <Switch checked={notifPrefs.sound} onCheckedChange={(v) => updateNotifPref("sound", v)} />
+            </div>
+          </div>
         </div>
       </div>
-
       <div className="hive-card p-4 flex items-center justify-between">
         <div>
           <div className="text-[12.5px] font-medium">Sign out</div>

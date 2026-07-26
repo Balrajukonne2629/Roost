@@ -15,6 +15,8 @@ import { ChatProvider } from "@/lib/chat";
 import { ProjectsProvider } from "@/lib/projects";
 import { ChatNotifier } from "./chat-notifier";
 
+import { useAndroidNavigationController } from "@/lib/android-navigation-controller";
+
 export function AppShell() {
   return (
     <AuthProvider>
@@ -27,6 +29,8 @@ export function AppShell() {
 function ShellInner() {
   const { session, loading } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
+
+  useAndroidNavigationController(mobileOpen, setMobileOpen);
 
   if (loading) {
     return (
@@ -53,7 +57,7 @@ function ShellInner() {
                     <MobileNav open={mobileOpen} onOpenChange={setMobileOpen} />
                     <div className="flex-1 flex flex-col min-w-0">
                       <TopBar onOpenMobileNav={() => setMobileOpen(true)} />
-                      <main className="flex-1 min-w-0">
+                      <main className="flex-1 min-w-0 pb-safe touch-scrolling">
                         <Outlet />
                       </main>
                     </div>

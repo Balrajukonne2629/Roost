@@ -125,6 +125,7 @@ class SyncEngine {
           });
         } else {
           this.failedItems++;
+          syncQueueManager.incrementRetry(item.id, errMsg || "Failed to process sync operation");
           recordSyncEvent({
             timestamp: new Date().toISOString(),
             entity: item.entityType,

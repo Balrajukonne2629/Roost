@@ -47,57 +47,122 @@ export type NotificationInsert = Omit<NotificationItem, "id" | "created_at" | "r
 class DefaultNotificationAdapter implements IDataAdapter<NotificationItem> {
   private tableName = "notifications";
 
+  private isTableMissingError(error: any): boolean {
+    return error && (error.code === "PGRST116" || error.code === "42P01" || error.message?.includes("does not exist") || error.status === 404);
+  }
+
   async getAll(options?: QueryOptions): Promise<NotificationItem[]> {
     const limit = options?.limit ?? 100;
     const offset = options?.offset ?? 0;
 
-    const { data, error } = await (supabase.from as any)(this.tableName)
-      .select("*")
-      .order("created_at", { ascending: false })
-      .range(offset, offset + limit - 1);
+    try {
+      const { data, error } = await (supabase.from as any)(this.tableName)
+        .select("*")
+        .order("created_at", { ascending: false })
+        .range(offset, offset + limit - 1);
 
-    if (error) throw error;
-    return (data ?? []) as NotificationItem[];
+      if (error) {
+        if (this.isTableMissingError(error)) {
+          console.warn("Supabase 'notifications' table not found. Falling back to offline/empty state.");
+          return [];
+        }
+        throw error;
+      }
+      return (data ?? []) as NotificationItem[];
+    } catch (e: any) {
+      if (this.isTableMissingError(e)) {
+        return [];
+      }
+      throw e;
+    }
   }
 
   async getById(id: string): Promise<NotificationItem | null> {
-    const { data, error } = await (supabase.from as any)(this.tableName)
-      .select("*")
-      .eq("id", id)
-      .maybeSingle();
+    try {
+      const { data, error } = await (supabase.from as any)(this.tableName)
+        .select("*")
+        .eq("id", id)
+        .maybeSingle();
 
-    if (error) throw error;
-    return (data as NotificationItem) ?? null;
+      if (error) {
+        if (this.isTableMissingError(error)) {
+          return null;
+        }
+        throw error;
+      }
+      return (data as NotificationItem) ?? null;
+    } catch (e: any) {
+      if (this.isTableMissingError(e)) {
+        return null;
+      }
+      throw e;
+    }
   }
 
   async create(item: Partial<NotificationItem>): Promise<NotificationItem> {
-    const { data, error } = await (supabase.from as any)(this.tableName)
-      .insert([item])
-      .select()
-      .single();
+    try {
+      const { data, error } = await (supabase.from as any)(this.tableName)
+        .insert([item])
+        .select()
+        .single();
 
-    if (error) throw error;
-    return data as NotificationItem;
+      if (error) {
+        if (this.isTableMissingError(error)) {
+          return item as NotificationItem;
+        }
+        throw error;
+      }
+      return data as NotificationItem;
+    } catch (e: any) {
+      if (this.isTableMissingError(e)) {
+        return item as NotificationItem;
+      }
+      throw e;
+    }
   }
 
   async update(id: string, item: Partial<NotificationItem>): Promise<NotificationItem> {
-    const { data, error } = await (supabase.from as any)(this.tableName)
-      .update(item)
-      .eq("id", id)
-      .select()
-      .single();
+    try {
+      const { data, error } = await (supabase.from as any)(this.tableName)
+        .update(item)
+        .eq("id", id)
+        .select()
+        .single();
 
-    if (error) throw error;
-    return data as NotificationItem;
+      if (error) {
+        if (this.isTableMissingError(error)) {
+          return { id, ...item } as NotificationItem;
+        }
+        throw error;
+      }
+      return data as NotificationItem;
+    } catch (e: any) {
+      if (this.isTableMissingError(e)) {
+        return { id, ...item } as NotificationItem;
+      }
+      throw e;
+    }
   }
 
   async delete(id: string): Promise<boolean> {
-    const { error } = await (supabase.from as any)(this.tableName)
-      .delete()
-      .eq("id", id);
+    try {
+      const { error } = await (supabase.from as any)(this.tableName)
+        .delete()
+        .eq("id", id);
 
-    if (error) throw error;
-    return true;
+      if (error) {
+        if (this.isTableMissingError(error)) {
+          return true;
+        }
+        throw error;
+      }
+      return true;
+    } catch (e: any) {
+      if (this.isTableMissingError(e)) {
+        return true;
+      }
+      throw e;
+    }
   }
 }
 
@@ -209,6 +274,16 @@ export class NotificationRepository implements IBaseRepository<NotificationItem>
 
   public async markAllAsRead(): Promise<void> {
     offlineNotificationCache.markAllRead();
+    if (networkStatusService.isOnline) {
+      try {
+        // Bulk-update all unread rows in Supabase
+        await (supabase.from as any)("notifications")
+          .update({ read: true })
+          .eq("read", false);
+      } catch {
+        // Offline — cache-only is acceptable
+      }
+    }
   }
 
   public async delete(id: string): Promise<boolean> {

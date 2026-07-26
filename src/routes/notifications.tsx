@@ -7,8 +7,8 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
-  Bell, BellRing, CheckSquare, Calendar, BookOpen, UserPlus,
-  Megaphone, Award, Timer, Trash2, Check, Search, WifiOff, ExternalLink
+  Bell, CheckSquare, Calendar, BookOpen, UserPlus,
+  Megaphone, Award, Timer, Trash2, Check, Search, WifiOff
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
@@ -60,50 +60,6 @@ function getNotificationMeta(type: NotificationType) {
   return { icon: Bell, label: "System", className: "bg-muted text-muted-foreground" };
 }
 
-const DEFAULT_DEMO_NOTIFICATIONS: NotificationItem[] = [
-  {
-    id: "notif-1",
-    type: "task_due_soon",
-    title: "Task Due Soon",
-    description: 'Task "Complete System Architecture Diagram" is due in 2 hours.',
-    user_id: "demo",
-    read: false,
-    entity_type: "task",
-    entity_id: "tsk-1",
-    created_at: new Date(Date.now() - 15 * 60000).toISOString(),
-  },
-  {
-    id: "notif-2",
-    type: "study_goal_achieved",
-    title: "Weekly Focus Goal Met!",
-    description: "Congratulations! You completed 10 hours of Weekly Focus hours.",
-    user_id: "demo",
-    read: false,
-    entity_type: "study_goal",
-    entity_id: "goal-1",
-    created_at: new Date(Date.now() - 45 * 60000).toISOString(),
-  },
-  {
-    id: "notif-3",
-    type: "resource_uploaded",
-    title: "New Vault Resource Uploaded",
-    description: 'Sarah Chen uploaded "React Hooks Best Practices Guide.pdf" to Knowledge Vault.',
-    user_id: "demo",
-    read: true,
-    entity_type: "vault_item",
-    entity_id: "vault-1",
-    created_at: new Date(Date.now() - 3 * 3600000).toISOString(),
-  },
-  {
-    id: "notif-4",
-    type: "workspace_announcement",
-    title: "Workspace Announcement",
-    description: "Scheduled maintenance will occur tonight at 02:00 UTC.",
-    user_id: "demo",
-    read: true,
-    created_at: new Date(Date.now() - 24 * 3600000).toISOString(),
-  },
-];
 
 function NotificationCenterPage() {
   const { notifications: liveNotifs, unreadCount, isOnline, markAsRead, markAllAsRead, deleteNotification } = useNotifications();
@@ -111,9 +67,7 @@ function NotificationCenterPage() {
   const [q, setQ] = useState("");
   const [filterTab, setFilterTab] = useState<"all" | "unread" | "tasks" | "study" | "calendar" | "resources" | "team" | "system">("all");
 
-  const displayNotifications = useMemo(() => {
-    return liveNotifs.length > 0 ? liveNotifs : DEFAULT_DEMO_NOTIFICATIONS;
-  }, [liveNotifs]);
+  const displayNotifications = liveNotifs;
 
   const filteredNotifications = useMemo(() => {
     return displayNotifications.filter((n) => {
@@ -200,7 +154,7 @@ function NotificationCenterPage() {
       </div>
 
       {/* Notification Cards Feed */}
-      {displayNotifications.length === 0 ? (
+      {filteredNotifications.length === 0 && displayNotifications.length === 0 ? (
         <div className="hive-card p-10 text-center text-[13px] text-muted-foreground">
           <Bell className="w-6 h-6 mx-auto mb-2 opacity-40" />
           Your notification inbox is clean and empty!

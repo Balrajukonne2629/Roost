@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
+import { notificationService } from "@/lib/services/notification.service";
 
 export type VaultKind = "file" | "link" | "drive" | "github" | "youtube" | "note";
 
@@ -84,18 +85,57 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   }, [user]);
 
   const uploadFile: Ctx["uploadFile"] = useCallback(async (file, folder, tags) => {
+    const startTime = Date.now();
+    console.log("[UPLOAD_TRACE] UPLOAD STEP 2: File object metadata", {
+      timestamp: startTime,
+      name: file.name,
+      size: file.size,
+      lastModified: file.lastModified,
+      type: file.type,
+    });
+
     if (!user) throw new Error("Not signed in");
     const safe = file.name.replace(/[^\w.\-]+/g, "_");
     const path = `${user.id}/${crypto.randomUUID()}-${safe}`;
-    const { error: upErr } = await supabase.storage.from("vault").upload(path, file, {
+
+    console.log("[UPLOAD_TRACE] UPLOAD STEP 4: Upload begins for file", { name: file.name, path });
+    console.log("[UPLOAD_TRACE] UPLOAD STEP 5: Supabase upload called", { path, contentType: file.type });
+
+    const { data: upData, error: upErr } = await supabase.storage.from("vault").upload(path, file, {
       cacheControl: "3600", upsert: false, contentType: file.type || undefined,
     });
-    if (upErr) throw upErr;
-    const { error } = await supabase.from("vault_items").insert({
+
+    if (upErr) {
+      console.error("[UPLOAD_TRACE] UPLOAD STEP 7: Upload failed", {
+        timestamp: Date.now(),
+        elapsedMs: Date.now() - startTime,
+        error: upErr,
+        fileName: file.name,
+      });
+      throw upErr;
+    }
+
+    console.log("[UPLOAD_TRACE] UPLOAD STEP 6: Upload completed successfully", {
+      timestamp: Date.now(),
+      elapsedMs: Date.now() - startTime,
+      upData,
+    });
+
+    const { data: inserted, error } = await supabase.from("vault_items").insert({
       created_by: user.id, title: file.name, folder, kind: "file",
       storage_path: path, mime: file.type || null, size_bytes: file.size, tags: tags ?? [],
-    });
+    }).select().single();
+
     if (error) throw error;
+
+    notificationService.dispatchNotification({
+      type: "resource_uploaded",
+      title: "New Resource Uploaded",
+      description: `Resource "${file.name}" was uploaded to ${folder}.`,
+      user_id: user.id,
+      entity_type: "vault_item",
+      entity_id: inserted?.id || null,
+    });
   }, [user]);
 
   const toggleFavorite: Ctx["toggleFavorite"] = useCallback(async (id) => {

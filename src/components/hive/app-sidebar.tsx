@@ -96,18 +96,18 @@ export function MobileNav({ open, onOpenChange }: { open: boolean; onOpenChange:
   const pathname = useRouterState({ select: s => s.location.pathname });
   return (
     <>
-      {open && <div className="md:hidden fixed inset-0 z-40 bg-black/40" onClick={() => onOpenChange(false)} />}
+      {open && <div className="md:hidden fixed inset-0 z-40 bg-black/40 backdrop-blur-xs" onClick={() => onOpenChange(false)} />}
       <aside
         className={cn(
-          "md:hidden fixed inset-y-0 left-0 z-50 w-64 bg-sidebar text-sidebar-foreground border-r flex flex-col transition-transform duration-200",
+          "md:hidden fixed inset-y-0 left-0 z-50 w-72 max-w-[80vw] bg-sidebar text-sidebar-foreground border-r flex flex-col pt-safe pb-safe transition-transform duration-200 ease-in-out touch-scrolling",
           open ? "translate-x-0" : "-translate-x-full"
         )}
       >
-        <div className="h-12 flex items-center gap-2 px-3 border-b">
-          <div className="w-6 h-6 rounded-md bg-primary/15 border border-primary/30 grid place-items-center text-primary text-[11px] font-bold">R</div>
-          <span className="text-sm font-semibold tracking-tight">Roost</span>
+        <div className="h-14 flex items-center gap-2.5 px-4 border-b">
+          <div className="w-7 h-7 rounded-md bg-primary/15 border border-primary/30 grid place-items-center text-primary text-xs font-bold">R</div>
+          <span className="text-base font-semibold tracking-tight">Roost</span>
         </div>
-        <nav className="flex-1 py-2 px-2 space-y-0.5 overflow-y-auto">
+        <nav className="flex-1 py-3 px-2.5 space-y-1 overflow-y-auto">
           {nav.map(item => {
             const active = pathname === item.to || (item.to !== "/" && pathname.startsWith(item.to));
             const Icon = item.icon;
@@ -117,12 +117,12 @@ export function MobileNav({ open, onOpenChange }: { open: boolean; onOpenChange:
                 to={item.to}
                 onClick={() => onOpenChange(false)}
                 className={cn(
-                  "flex items-center gap-2.5 rounded-md px-2 py-2 text-[13px]",
-                  active ? "bg-sidebar-accent text-sidebar-accent-foreground"
-                    : "text-sidebar-foreground/75 hover:bg-sidebar-accent/60"
+                  "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm min-h-[44px] transition-colors touch-target",
+                  active ? "bg-sidebar-accent text-sidebar-accent-foreground font-medium"
+                    : "text-sidebar-foreground/80 hover:bg-sidebar-accent/60 active:bg-sidebar-accent/80"
                 )}
               >
-                <Icon className="w-4 h-4 shrink-0" />
+                <Icon className="w-4.5 h-4.5 shrink-0" />
                 <span className="truncate flex-1">{item.label}</span>
                 {item.to === "/chat" && <ChatUnreadBadge collapsed={false} />}
                 {item.to === "/notifications" && <NotificationUnreadBadge collapsed={false} />}

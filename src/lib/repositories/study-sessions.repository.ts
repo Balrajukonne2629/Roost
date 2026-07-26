@@ -44,13 +44,24 @@ class SupabaseStudySessionsAdapter implements IDataAdapter<StudySessionRow> {
   }
 
   async create(item: Omit<StudySessionRow, "id"> & { id?: string }): Promise<StudySessionRow> {
+    console.log("[STUDY_TIMER_TRACE] Step 7: Executing Supabase INSERT request for study_sessions", item);
     const { data, error } = await supabase
       .from("study_sessions")
       .insert(item as StudySessionInsert)
       .select()
       .single();
 
-    if (error) throw error;
+    if (error) {
+      console.error("[STUDY_TIMER_TRACE] Step 9: Supabase INSERT returned ERROR!", {
+        message: error.message,
+        code: error.code,
+        details: error.details,
+        hint: error.hint,
+      });
+      throw error;
+    }
+
+    console.log("[STUDY_TIMER_TRACE] Step 8: Supabase INSERT returned SUCCESS", data);
     return data as StudySessionRow;
   }
 
@@ -75,6 +86,7 @@ class SupabaseStudySessionsAdapter implements IDataAdapter<StudySessionRow> {
 
 export class StudySessionsRepository {
   private adapter: IDataAdapter<StudySessionRow>;
+  private listeners: Set<() => void> = new Set();
 
   constructor(adapter?: IDataAdapter<StudySessionRow>) {
     this.adapter = adapter || new SupabaseStudySessionsAdapter();
@@ -82,6 +94,18 @@ export class StudySessionsRepository {
 
   setAdapter(adapter: IDataAdapter<StudySessionRow>): void {
     this.adapter = adapter;
+  }
+
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  private notify(): void {
+    console.log("[STUDY_TIMER_TRACE] Step 13: Repository subscribers fired", { listenerCount: this.listeners.size });
+    this.listeners.forEach((fn) => fn());
   }
 
   async getAll(options?: QueryOptions): Promise<StudySessionRow[]> {
@@ -108,15 +132,21 @@ export class StudySessionsRepository {
   }
 
   async create(data: StudySessionInsert): Promise<StudySessionRow> {
-    return this.adapter.create(data as StudySessionRow);
+    const res = await this.adapter.create(data as StudySessionRow);
+    this.notify();
+    return res;
   }
 
   async update(id: string, data: StudySessionUpdate): Promise<StudySessionRow> {
-    return this.adapter.update(id, data as Partial<StudySessionRow>);
+    const res = await this.adapter.update(id, data as Partial<StudySessionRow>);
+    this.notify();
+    return res;
   }
 
   async delete(id: string): Promise<boolean> {
-    return this.adapter.delete(id);
+    const res = await this.adapter.delete(id);
+    this.notify();
+    return res;
   }
 }
 

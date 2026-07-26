@@ -40,6 +40,20 @@ export function initializeAndroidPlatform(): void {
           console.log("[Roost Android Boot] App entering background...");
         }
       });
+
+      // Handle native Android deep links (appUrlOpen)
+      capacitor.Plugins.App.addListener("appUrlOpen", (event: { url: string }) => {
+        console.log("[Roost Android Boot] App URL opened:", event.url);
+        try {
+          const urlObj = new URL(event.url);
+          const pathname = urlObj.pathname + urlObj.search + urlObj.hash;
+          if (pathname) {
+            window.location.href = pathname;
+          }
+        } catch {
+          // Ignore invalid URL
+        }
+      });
     }
   } else {
     // Web fallback for visibility changes

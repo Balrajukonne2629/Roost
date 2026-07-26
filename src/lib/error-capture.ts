@@ -79,3 +79,13 @@ export function consumeLastCapturedError(): unknown {
   lastCapturedError = undefined;
   return error;
 }
+
+export function logDiagnostic(category: string, message: string, data?: unknown): void {
+  const payload = {
+    timestamp: new Date().toISOString(),
+    category,
+    message,
+    ...(data !== undefined ? { data } : {}),
+  };
+  console.log(`[Diagnostic::${category}] ${message}`, data ?? "");
+}

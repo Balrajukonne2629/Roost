@@ -20,9 +20,11 @@ function useTick(intervalMs = 1000) {
   }, [intervalMs]);
 }
 
+import { getMemberCurrentTodayHours, getMemberSessionMs, formatHumanHours } from "@/lib/analytics-engine";
+
 export function Dashboard() {
   useTick(1000);
-  const { members, ready } = useLiveSessions();
+  const { members, ready, teamStreak } = useLiveSessions();
   const { profile } = useAuth();
   const { next: legacyExam } = useExams();
   const { todayEvents, tomorrowEvents, upcomingExams, events } = useCalendar();
@@ -38,9 +40,22 @@ export function Dashboard() {
       : null;
 
   const dailyTeamGoalHours = Math.max(6 * Math.max(members.length, 1), Number(profile?.daily_goal_hours ?? 6) * Math.max(members.length, 1));
-  const totalToday = members.reduce((s, m) => s + Number(m.today_hours ?? 0), 0);
+
+  const getMemberTodayHours = (m: any) => {
+    return getMemberCurrentTodayHours(m, now, profile?.id || "");
+  };
+
+  const totalToday = members.reduce((s, m) => s + getMemberTodayHours(m), 0);
   const online = members.filter((m) => m.online);
   const studying = members.filter((m) => m.status === "studying" || m.status === "coding" || m.status === "reading");
+
+  useEffect(() => {
+    console.log("[STUDY_TIMER_TRACE] Step 12: Dashboard UI refresh rendered", {
+      totalTodayHours: totalToday.toFixed(2),
+      studyingCount: studying.length,
+      membersCount: members.length,
+    });
+  }, [totalToday, studying.length, members.length]);
   const onBreak = members.filter((m) => m.status === "break");
   const offlineCount = members.length - online.length;
 
@@ -66,7 +81,7 @@ export function Dashboard() {
   ];
 
   return (
-    <div className="p-4 lg:p-6 space-y-5 max-w-[1400px]">
+    <div className="p-4 lg:p-6 max-w-[1400px] space-y-5">
       <header className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-3">
         <div className="min-w-0">
           <div className="text-[11px] uppercase tracking-wider text-muted-foreground">Workspace · Hive</div>
@@ -78,11 +93,11 @@ export function Dashboard() {
       </header>
 
       {/* Team */}
-      <section>
-        <SectionHeader
-          title="Team"
-          hint={members.length === 0 ? (ready ? "No members yet" : "connecting…") : `${online.length} of ${members.length} online · ${ready ? "live" : "connecting…"}`}
-        />
+      <section className="space-y-2">
+        <div className="flex items-center justify-between">
+          <div className="text-[12px] uppercase tracking-wider text-muted-foreground">Teammates</div>
+          <span className="text-[12.5px] font-medium text-foreground/80">{online.length} online</span>
+        </div>
         {members.length === 0 ? (
           <div className="hive-card p-6 text-center space-y-1">
             <div className="text-[13px] font-medium">Your workspace is empty</div>
@@ -92,7 +107,10 @@ export function Dashboard() {
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3">
             {members.map((m, i) => {
               const meta = statusMeta[m.status];
-              const sessionMs = m.session_start ? now - new Date(m.session_start).getTime() : 0;
+              const isSessionActive = m.status === "studying" || m.status === "coding" || m.status === "reading" || m.status === "break" || m.status === "paused";
+              
+              const sessionMs = getMemberSessionMs(m, now, profile?.id || "");
+
               return (
                 <motion.div
                   key={m.user_id}
@@ -126,11 +144,11 @@ export function Dashboard() {
                   <div className="flex items-end justify-between pt-1">
                     <div>
                       <div className="text-[10px] text-muted-foreground uppercase tracking-wider">Session</div>
-                      <div className="font-mono text-[13px] tabular-nums">{m.session_start ? formatDuration(sessionMs) : "—"}</div>
+                      <div className="font-mono text-[13px] tabular-nums">{isSessionActive && m.session_start ? formatDuration(sessionMs) : "—"}</div>
                     </div>
                     <div className="text-right">
                       <div className="text-[10px] text-muted-foreground uppercase tracking-wider">Today</div>
-                      <div className="text-[13px] tabular-nums">{m.today_hours.toFixed(1)}h</div>
+                      <div className="text-[13px] tabular-nums">{formatHumanHours(getMemberTodayHours(m))}</div>
                     </div>
                     <div className="text-right">
                       <div className="text-[10px] text-muted-foreground uppercase tracking-wider">Streak</div>
@@ -154,8 +172,8 @@ export function Dashboard() {
             <div>
               <div className="text-[11px] uppercase tracking-wider text-muted-foreground">Team study today</div>
               <div className="mt-1 flex items-baseline gap-2">
-                <span className="text-2xl font-semibold tabular-nums">{totalToday.toFixed(1)}h</span>
-                <span className="text-[12px] text-muted-foreground">/ {dailyTeamGoalHours.toFixed(0)}h goal</span>
+                <span className="text-2xl font-semibold tabular-nums">{formatHumanHours(totalToday)}</span>
+                <span className="text-[12px] text-muted-foreground">/ {formatHumanHours(dailyTeamGoalHours)} goal</span>
               </div>
             </div>
           </div>
@@ -217,13 +235,13 @@ export function Dashboard() {
             <Link
               key={a.label}
               to={a.to}
-              className="hive-card p-3 flex items-center gap-2.5 hover:border-primary/40 hover:bg-accent/40 transition-colors group"
+              className="hive-card p-3 min-h-[44px] flex items-center gap-2.5 hover:border-primary/40 hover:bg-accent/40 transition-colors group touch-target"
             >
-              <div className="w-7 h-7 rounded-md bg-primary/10 text-primary grid place-items-center border border-primary/20">
+              <div className="w-7 h-7 rounded-md bg-primary/10 text-primary grid place-items-center border border-primary/20 shrink-0">
                 <a.icon className="w-3.5 h-3.5" />
               </div>
-              <span className="text-[13px] font-medium">{a.label}</span>
-              <ArrowUpRight className="w-3 h-3 ml-auto text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" />
+              <span className="text-[13px] font-medium truncate">{a.label}</span>
+              <ArrowUpRight className="w-3 h-3 ml-auto text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
             </Link>
           ))}
         </div>

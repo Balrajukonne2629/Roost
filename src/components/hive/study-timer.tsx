@@ -8,8 +8,11 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { cn } from "@/lib/utils";
 import { formatDuration, statusMeta, useLiveSessions } from "@/lib/live-sessions";
 import { toast } from "sonner";
+import { getMemberSessionMs, getMemberCurrentTodayHours } from "@/lib/analytics-engine";
 import { ActivityPickerDialog } from "./activity-picker-dialog";
 import { timerNotificationService } from "@/lib/services/timer-notification.service";
+import { notificationService } from "@/lib/services/notification.service";
+import { CapacitorTimerNotificationProvider } from "@/lib/services/capacitor-timer-notification.provider";
 
 const suggestions = ["DSA", "Machine Learning", "Operating Systems", "DBMS", "Python", "Aptitude", "GATE", "Research"];
 
@@ -37,17 +40,26 @@ export function StudyTimer() {
   useEffect(() => {
     if (!isRunning || !session?.session_start) return;
     const startedAt = new Date(session.session_start).getTime();
-    const baseHours = Number(session.today_hours ?? 0);
+    const baseHours = Number(me?.today_hours ?? 0);
     const i = setInterval(() => {
       const elapsedH = (Date.now() - startedAt) / 3600000;
       updateMine({ today_hours: Math.round((baseHours + elapsedH) * 100) / 100 });
     }, 30000);
     return () => clearInterval(i);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isRunning, session?.session_start]);
+  }, [isRunning, session?.session_start, me?.today_hours]);
 
-  // Synchronize persistent notification with study timer state
+  // Synchronize persistent notification with study timer state & wire action buttons
   useEffect(() => {
+    const provider = timerNotificationService.getProvider();
+    if (provider instanceof CapacitorTimerNotificationProvider) {
+      provider.setActionHandler((act) => {
+        if (act === "pause") pause();
+        else if (act === "resume") resume();
+        else if (act === "stop") stop();
+      });
+    }
+
     if (!isActive || !session?.session_start) {
       timerNotificationService.dismiss();
       return;
@@ -69,15 +81,29 @@ export function StudyTimer() {
     }, 5000);
 
     return () => clearInterval(interval);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isActive, isRunning, isPaused, isBreak, session?.session_start, session?.subject, subject]);
 
-  const focusStartRef = useRef<number | null>(null);
-  const totalBreakSecondsRef = useRef(0);
+  const getAccumulatedBreakSeconds = (): number => {
+    if (typeof window === "undefined" || !me?.user_id) return 0;
+    try {
+      const val = localStorage.getItem(`roost_break_sec_${me.user_id}`);
+      return val ? parseInt(val, 10) || 0 : 0;
+    } catch {
+      return 0;
+    }
+  };
+
+  const setAccumulatedBreakSeconds = (sec: number): void => {
+    if (typeof window === "undefined" || !me?.user_id) return;
+    try {
+      localStorage.setItem(`roost_break_sec_${me.user_id}`, String(sec));
+    } catch {}
+  };
 
   const start = async () => {
     if (!subject.trim()) return;
-    focusStartRef.current = Date.now();
-    totalBreakSecondsRef.current = 0;
+    setAccumulatedBreakSeconds(0);
     await updateMine({
       status: mode,
       subject: subject.trim(),
@@ -89,25 +115,19 @@ export function StudyTimer() {
     toast.success("Session started");
   };
 
-  // Open picker before starting — subject must already be set
-  const requestStart = () => {
-    if (!subject.trim()) return;
-    setPickerOpen(true);
-  };
-
   const handleActivitySelected = async (activity: { id: string; name: string }) => {
     setSelectedActivity(activity);
+    setSubject(activity.name);
     setPickerOpen(false);
-    focusStartRef.current = Date.now();
-    totalBreakSecondsRef.current = 0;
+    setAccumulatedBreakSeconds(0);
     await updateMine({
       status: mode,
-      subject: subject.trim(),
+      subject: activity.name,
       session_start: new Date().toISOString(),
       break_start: null,
       notes: notes.trim() || null,
     });
-    await timerNotificationService.startSession(subject.trim(), 0);
+    await timerNotificationService.startSession(activity.name, 0);
     toast.success("Session started");
   };
 
@@ -127,28 +147,38 @@ export function StudyTimer() {
 
   const resume = async () => {
     if (session?.break_start) {
-      totalBreakSecondsRef.current += Math.floor((Date.now() - new Date(session.break_start).getTime()) / 1000);
+      const elapsedBreakSec = Math.floor((Date.now() - new Date(session.break_start).getTime()) / 1000);
+      setAccumulatedBreakSeconds(getAccumulatedBreakSeconds() + Math.max(0, elapsedBreakSec));
     }
     await updateMine({ status: mode, break_start: null });
   };
 
   const stop = async () => {
+    console.log("[STUDY_TIMER_TRACE] Step 2: stop() entered", { session, subject, selectedActivity });
     const startedAt = session?.session_start ? new Date(session.session_start).getTime() : null;
     if (startedAt) {
-      // If currently on break or paused, close the break/pause interval
+      let finalBreakSec = getAccumulatedBreakSeconds();
       if (session?.break_start) {
-        totalBreakSecondsRef.current += Math.floor((Date.now() - new Date(session.break_start).getTime()) / 1000);
+        finalBreakSec += Math.floor((Date.now() - new Date(session.break_start).getTime()) / 1000);
       }
       const totalSeconds = Math.floor((Date.now() - startedAt) / 1000);
-      const focusSeconds = Math.max(0, totalSeconds - totalBreakSecondsRef.current);
+      const focusSeconds = Math.max(0, totalSeconds - finalBreakSec);
       const focusHours = focusSeconds / 3600;
-      const base = Number(session?.today_hours ?? 0);
+      const base = Number(me?.today_hours ?? 0);
+      console.log("[STUDY_TIMER_TRACE] Step 3: Session duration calculated", {
+        startedAt: new Date(startedAt).toISOString(),
+        totalSeconds,
+        finalBreakSec,
+        focusSeconds,
+        focusHours,
+        baseTodayHours: base,
+      });
       await updateMine({
         status: "online",
         subject: "—",
         session_start: null,
         break_start: null,
-        today_hours: Math.round((base + focusHours) * 100) / 100,
+        today_hours: Number((base + focusHours).toFixed(4)),
         notes: null,
       });
       await logStudySession({
@@ -156,26 +186,42 @@ export function StudyTimer() {
         started_at: new Date(startedAt).toISOString(),
         ended_at: new Date().toISOString(),
         focus_seconds: focusSeconds,
-        break_seconds: totalBreakSecondsRef.current,
+        break_seconds: finalBreakSec,
         notes: notes.trim() || null,
         activity_id: selectedActivity?.id ?? null,
       });
       await timerNotificationService.completeSession(session?.subject ?? subject ?? "Study Session", focusSeconds);
+
+      // Dispatch Study Completed Event Notification (stored in DB/Cache & sent to Notification Center / Tray)
+      const finishedSubject = session?.subject ?? subject ?? "Study Session";
+      const focusMins = Math.round(focusSeconds / 60);
+      if (me?.user_id) {
+        notificationService.dispatchNotification({
+          type: "study_completed",
+          title: "Study Session Completed 🎉",
+          description: `You completed ${focusMins}m of focus on ${finishedSubject}.`,
+          user_id: me.user_id,
+          entity_type: "study_goal",
+        });
+      }
+
       toast.success(`Logged ${(focusHours).toFixed(2)}h of focus`);
     } else {
+      console.warn("[STUDY_TIMER_TRACE] Step 2b: stop() called with null session_start", { session });
       await updateMine({ status: "online", subject: "—", session_start: null, break_start: null });
       await timerNotificationService.dismiss();
     }
     setSubject("");
     setNotes("");
     setSelectedActivity(null);
-    focusStartRef.current = null;
-    totalBreakSecondsRef.current = 0;
+    setAccumulatedBreakSeconds(0);
   };
 
   const now = Date.now();
-  const sessionMs = session?.session_start ? now - new Date(session.session_start).getTime() : 0;
-  const breakMs = session?.break_start ? now - new Date(session.break_start).getTime() : 0;
+  const totalElapsedMs = session?.session_start ? Math.max(0, now - new Date(session.session_start).getTime()) : 0;
+  const currentBreakMs = session?.break_start ? Math.max(0, now - new Date(session.break_start).getTime()) : 0;
+  const accumulatedBreakMs = getAccumulatedBreakSeconds() * 1000;
+  const netFocusMs = Math.max(0, totalElapsedMs - accumulatedBreakMs - (isBreak || isPaused ? currentBreakMs : 0));
 
   return (
     <div className="p-4 lg:p-6 space-y-5 max-w-[1400px]">
@@ -231,9 +277,14 @@ export function StudyTimer() {
               <label className="text-[12px] font-medium">Notes (optional)</label>
               <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="What are you covering?" className="text-[13px] min-h-[56px] mt-1.5" />
             </div>
-            <Button onClick={requestStart} disabled={!subject.trim()} size="sm" className="gap-1.5">
-              <Play className="w-3.5 h-3.5" /> Start session
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button onClick={start} disabled={!subject.trim()} size="sm" className="gap-1.5">
+                <Play className="w-3.5 h-3.5" /> Start session
+              </Button>
+              <Button onClick={() => setPickerOpen(true)} variant="outline" size="sm" className="gap-1.5">
+                Choose saved activity…
+              </Button>
+            </div>
           </div>
         ) : (
           <div className="space-y-5">
@@ -247,7 +298,7 @@ export function StudyTimer() {
                   <div className="text-[11px] text-muted-foreground mt-0.5">{selectedActivity.name}</div>
                 )}
               </div>
-              {(isBreak || isPaused) && <div className="text-[11px] text-muted-foreground">{isBreak ? "Break" : "Paused"} {formatDuration(breakMs)}</div>}
+              {(isBreak || isPaused) && <div className="text-[11px] text-muted-foreground">{isBreak ? "Break" : "Paused"} {formatDuration(currentBreakMs)}</div>}
             </div>
 
             <motion.div
@@ -256,7 +307,7 @@ export function StudyTimer() {
               animate={{ opacity: 1 }}
               className="font-mono text-6xl md:text-7xl tabular-nums font-semibold tracking-tight"
             >
-              {formatDuration(isBreak || isPaused ? breakMs : sessionMs)}
+              {formatDuration(isBreak || isPaused ? currentBreakMs : netFocusMs)}
             </motion.div>
 
             <div className="flex flex-wrap gap-2">
@@ -272,7 +323,17 @@ export function StudyTimer() {
               {isBreak && (
                 <Button size="sm" onClick={resume} className="gap-1.5"><RotateCcw className="w-3.5 h-3.5" /> Resume</Button>
               )}
-              <Button size="sm" variant="ghost" onClick={stop} className="gap-1.5 text-destructive hover:text-destructive"><Square className="w-3.5 h-3.5" /> Stop</Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  console.log("[STUDY_TIMER_TRACE] Step 1: Stop button pressed");
+                  stop();
+                }}
+                className="gap-1.5 text-destructive hover:text-destructive"
+              >
+                <Square className="w-3.5 h-3.5" /> Stop
+              </Button>
             </div>
           </div>
         )}
@@ -286,7 +347,11 @@ export function StudyTimer() {
           <div className="hive-card divide-y">
             {members.map((m) => {
               const meta = statusMeta[m.status];
-              const mSessionMs = m.session_start ? now - new Date(m.session_start).getTime() : 0;
+              const isSessionActive = m.status === "studying" || m.status === "coding" || m.status === "reading" || m.status === "break" || m.status === "paused";
+              
+              const mSessionMs = getMemberSessionMs(m, now, me?.user_id || "", session?.break_start);
+              const mSessionHours = getMemberCurrentTodayHours(m, now, me?.user_id || "");
+
               return (
                 <div key={m.user_id} className="flex items-center gap-3 px-3 py-2.5">
                   <Avatar className="w-7 h-7">
@@ -301,9 +366,9 @@ export function StudyTimer() {
                     </div>
                   </div>
                   <div className="font-mono text-[12px] text-muted-foreground tabular-nums w-16 sm:w-20 text-right shrink-0">
-                    {m.session_start ? formatDuration(mSessionMs) : "—"}
+                    {isSessionActive && m.session_start ? formatDuration(mSessionMs) : "—"}
                   </div>
-                  <div className="hidden sm:block text-[12px] text-muted-foreground tabular-nums w-16 text-right shrink-0">{m.today_hours.toFixed(1)}h</div>
+                  <div className="hidden sm:block text-[12px] text-muted-foreground tabular-nums w-16 text-right shrink-0">{mSessionHours.toFixed(1)}h</div>
                 </div>
               );
             })}

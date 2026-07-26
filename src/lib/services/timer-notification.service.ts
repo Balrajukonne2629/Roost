@@ -2,23 +2,36 @@
  * Timer Notification Manager Service.
  *
  * Keeps notification logic completely isolated from timer logic.
- * Supports swapping providers for future Android/iOS native support.
+ * Automatically chooses CapacitorTimerNotificationProvider on native Android
+ * and WebTimerNotificationProvider on browser.
  */
 
+import { Capacitor } from "@capacitor/core";
 import type { ITimerNotificationProvider, TimerStatus } from "./timer-notification-provider.interface";
 import { WebTimerNotificationProvider } from "./web-timer-notification.provider";
+import { CapacitorTimerNotificationProvider } from "./capacitor-timer-notification.provider";
 
 export class TimerNotificationService {
   private provider: ITimerNotificationProvider;
   private isEnabled = true;
 
   constructor(provider?: ITimerNotificationProvider) {
-    this.provider = provider || new WebTimerNotificationProvider();
+    if (provider) {
+      this.provider = provider;
+    } else if (Capacitor.isNativePlatform()) {
+      this.provider = new CapacitorTimerNotificationProvider();
+    } else {
+      this.provider = new WebTimerNotificationProvider();
+    }
   }
 
-  /** Inject custom provider (e.g. Capacitor / React Native / Android bridge) */
+  /** Inject custom provider or action handler */
   public setProvider(provider: ITimerNotificationProvider): void {
     this.provider = provider;
+  }
+
+  public getProvider(): ITimerNotificationProvider {
+    return this.provider;
   }
 
   public async requestPermission(): Promise<boolean> {

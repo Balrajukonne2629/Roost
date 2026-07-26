@@ -281,12 +281,19 @@ function AddLinkDialog({ onAdd, folders }: { onAdd: ReturnType<typeof useVault>[
 }
 
 function UploadDialog({ onUpload, folders }: { onUpload: ReturnType<typeof useVault>["uploadFile"]; folders: string[] }) {
+  const renderCountRef = useRef(0);
+  renderCountRef.current += 1;
+
   const [open, setOpen] = useState(false);
   const [folder, setFolder] = useState("General"); const [tags, setTags] = useState("");
   const [busy, setBusy] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const pick = () => inputRef.current?.click();
   const onFiles = async (files: FileList | null) => {
+    const now = Date.now();
+    console.log("[UPLOAD_TRACE] UPLOAD STEP 1: File selected in onChange", { timestamp: now, fileCount: files?.length ?? 0 });
+    console.log("[UPLOAD_TRACE] UPLOAD STEP 3: React rerender count", { renderCount: renderCountRef.current });
+
     if (!files || !files.length) return;
     setBusy(true);
     try {

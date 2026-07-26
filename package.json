@@ -9,12 +9,15 @@
     "build:capacitor": "vite build --mode capacitor",
     "build:dev": "vite build --mode development",
     "preview": "vite preview",
+    "test": "node tests/run-tests.js",
     "lint": "eslint .",
     "format": "prettier --write ."
   },
   "dependencies": {
     "@capacitor/android": "^7.0.0",
+    "@capacitor/app": "^7.1.2",
     "@capacitor/core": "^7.0.0",
+    "@capacitor/local-notifications": "^7.0.7",
     "@hookform/resolvers": "^5.2.2",
     "@radix-ui/react-accordion": "^1.2.12",
     "@radix-ui/react-alert-dialog": "^1.1.15",

@@ -17,6 +17,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
+import { studySessionsRepository } from "@/lib/repositories/study-sessions.repository";
+import { computePersonalAnalytics } from "@/lib/analytics-engine";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -69,60 +71,48 @@ function emptyWindow(): WindowStats {
 }
 
 /** Compute WindowStats from a flat list of rows */
-function compute(rows: SessionRow[]): WindowStats {
+function compute(rows: SessionRow[], userId: string): WindowStats {
   if (rows.length === 0) return emptyWindow();
 
-  let total = 0;
-  let longest = 0;
-  const byActivity = new Map<string | null, ActivityStat>();
+  const converted = rows.map((r, i) => ({
+    id: `row-${i}`,
+    user_id: userId,
+    subject: r.study_activities?.name ?? "Untagged",
+    started_at: r.started_at,
+    ended_at: null,
+    focus_seconds: r.focus_seconds,
+    break_seconds: 0,
+  }));
 
-  for (const r of rows) {
-    const fs = r.focus_seconds ?? 0;
-    total += fs;
-    if (fs > longest) longest = fs;
-
-    const key = r.activity_id ?? null;
-    const name = r.study_activities?.name ?? "Untagged";
-    const existing = byActivity.get(key);
-    if (existing) {
-      existing.totalFocusSeconds += fs;
-      existing.sessionCount += 1;
-    } else {
-      byActivity.set(key, {
-        activityId: key,
-        name,
-        totalFocusSeconds: fs,
-        sessionCount: 1,
-      });
-    }
-  }
-
-  const breakdown = Array.from(byActivity.values()).sort(
-    (a, b) => b.totalFocusSeconds - a.totalFocusSeconds
-  );
+  const res = computePersonalAnalytics(userId, converted);
 
   return {
-    totalFocusSeconds: total,
-    sessionCount: rows.length,
-    avgSessionSeconds: Math.round(total / rows.length),
-    longestSessionSeconds: longest,
-    activityBreakdown: breakdown,
+    totalFocusSeconds: res.totalFocusHours * 3600,
+    sessionCount: converted.length,
+    avgSessionSeconds: res.averageSessionSeconds,
+    longestSessionSeconds: res.longestSessionSeconds,
+    activityBreakdown: res.activityBreakdown.map((item) => ({
+      activityId: null,
+      name: item.name,
+      totalFocusSeconds: item.totalFocusSeconds,
+      sessionCount: item.sessionCount,
+    })),
   };
 }
 
-/** ISO string for midnight at the start of a UTC day offset from today */
+/** ISO string for midnight at the start of a local day offset from today */
 function dayBoundary(offsetDays: number): string {
   const d = new Date();
-  d.setUTCHours(0, 0, 0, 0);
-  d.setUTCDate(d.getUTCDate() + offsetDays);
+  d.setHours(0, 0, 0, 0);
+  d.setDate(d.getDate() + offsetDays);
   return d.toISOString();
 }
 
-/** Start of the current UTC month */
+/** Start of the current local month */
 function monthStart(): string {
   const d = new Date();
-  d.setUTCDate(1);
-  d.setUTCHours(0, 0, 0, 0);
+  d.setDate(1);
+  d.setHours(0, 0, 0, 0);
   return d.toISOString();
 }
 
@@ -146,7 +136,10 @@ export function useStudyAnalytics(): StudyAnalytics {
   });
   // Increment to trigger re-fetch
   const [tick, setTick] = useState(0);
-  const refresh = useCallback(() => setTick((t) => t + 1), []);
+  const refresh = useCallback(() => {
+    console.log("[STUDY_TIMER_TRACE] Step 10 & 11: History / Analytics refresh triggered");
+    setTick((t) => t + 1);
+  }, []);
 
   // Abort previous fetch on unmount / user change
   const abortRef = useRef<AbortController | null>(null);
@@ -168,19 +161,11 @@ export function useStudyAnalytics(): StudyAnalytics {
     const sevenDaysAgo = dayBoundary(-6); // inclusive of today → 7 days
     const monthBegin = monthStart();
 
-    // Single broad query: fetch all sessions in this month (covers today,
-    // yesterday, and last-7-days as subsets). A second query fetches
-    // yesterday-only sessions that might fall outside the month window
-    // (edge case: first day of month). We keep it simple: fetch from
-    // max(monthBegin, sevenDaysAgo) and a separate yesterday slice.
-    //
-    // ponytail: O(sessions_in_month) scan — fine at this scale.
-
     const earliestNeeded = monthBegin < sevenDaysAgo ? monthBegin : sevenDaysAgo;
-    // Also yesterday if before earliestNeeded (new month edge case)
     const fetchFrom = earliestNeeded < yesterdayStart ? earliestNeeded : yesterdayStart;
 
     (async () => {
+      console.log("[STUDY_TIMER_TRACE] Step 11: Fetching study_sessions analytics from DB...");
       const { data, error } = await supabase
         .from("study_sessions")
         .select(
@@ -193,13 +178,13 @@ export function useStudyAnalytics(): StudyAnalytics {
       if (ctrl.signal.aborted) return;
 
       if (error) {
+        console.error("[STUDY_TIMER_TRACE] Step 11 ERROR: Analytics query failed!", error);
         setState((prev) => ({ ...prev, loading: false, error: error.message }));
         return;
       }
 
       const rows = (data ?? []) as unknown as SessionRow[];
 
-      // Partition into windows
       const todayRows: SessionRow[] = [];
       const yesterdayRows: SessionRow[] = [];
       const last7Rows: SessionRow[] = [];
@@ -213,11 +198,18 @@ export function useStudyAnalytics(): StudyAnalytics {
         if (at >= todayStart) todayRows.push(r);
       }
 
+      const todayStats = compute(todayRows, user.id);
+      console.log("[STUDY_TIMER_TRACE] Step 15: Final UI Analytics state updated", {
+        todayRows: todayRows.length,
+        todayTotalFocusSeconds: todayStats.totalFocusSeconds,
+        todayHours: (todayStats.totalFocusSeconds / 3600).toFixed(2),
+      });
+
       setState({
-        today: compute(todayRows),
-        yesterday: compute(yesterdayRows),
-        last7days: compute(last7Rows),
-        thisMonth: compute(monthRows),
+        today: todayStats,
+        yesterday: compute(yesterdayRows, user.id),
+        last7days: compute(last7Rows, user.id),
+        thisMonth: compute(monthRows, user.id),
         loading: false,
         error: null,
       });
@@ -226,6 +218,29 @@ export function useStudyAnalytics(): StudyAnalytics {
     return () => ctrl.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id, tick]);
+
+  // Realtime subscription + repository listener for automatic invalidation & single source of truth
+  useEffect(() => {
+    if (!user) return;
+
+    const unsubRepo = studySessionsRepository.subscribe(() => {
+      console.log("[STUDY_TIMER_TRACE] Step 13 -> Repository subscription fired -> refreshing analytics");
+      refresh();
+    });
+
+    const channel = supabase
+      .channel("study-sessions-analytics-realtime")
+      .on("postgres_changes", { event: "*", schema: "public", table: "study_sessions" }, (payload) => {
+        console.log("[STUDY_TIMER_TRACE] Step 14: Realtime postgres_changes event received on study_sessions", payload);
+        refresh();
+      })
+      .subscribe();
+
+    return () => {
+      unsubRepo();
+      supabase.removeChannel(channel);
+    };
+  }, [user, refresh]);
 
   return { ...state, refresh };
 }

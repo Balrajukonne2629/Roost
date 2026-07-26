@@ -1,7 +1,7 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { CheckSquare, Plus, User, Users, Search, Trash2, Pencil, MessageSquare, ChevronDown, ChevronRight, GripVertical, X } from "lucide-react";
+import { CheckSquare, Plus, User, Users, Search, Trash2, Pencil, MessageSquare, ChevronDown, ChevronRight, GripVertical, X, Play } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -40,7 +40,7 @@ function TasksPage() {
   });
 
   return (
-    <div className="p-4 lg:p-6 max-w-[1400px] space-y-4">
+    <div className="p-3 sm:p-4 lg:p-6 max-w-[1400px] space-y-4">
       <header className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
         <div className="min-w-0">
           <div className="text-[11px] uppercase tracking-wider text-muted-foreground">Work</div>
@@ -226,6 +226,11 @@ function TaskColumn({
                     )}
                   </button>
                   <div className="flex items-center gap-0.5 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
+                    <Link to="/timer">
+                      <Button variant="ghost" size="sm" className="h-6 w-6 p-0 text-primary hover:text-primary hover:bg-primary/10" title="Start study timer for this task">
+                        <Play className="w-3 h-3 fill-primary/20" />
+                      </Button>
+                    </Link>
                     <Button variant="ghost" size="sm" className="h-6 w-6 p-0" onClick={() => onEdit(t)}>
                       <Pencil className="w-3 h-3" />
                     </Button>

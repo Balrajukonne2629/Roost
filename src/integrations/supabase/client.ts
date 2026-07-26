@@ -27,6 +27,31 @@ function createSupabaseFetch(supabaseKey: string): typeof fetch {
 }
 
 
+const capacitorAuthStorage = {
+  getItem: (key: string) => {
+    if (typeof window !== 'undefined' && (window as any).Capacitor?.Plugins?.Preferences) {
+      return (window as any).Capacitor.Plugins.Preferences.get({ key }).then((res: { value: string | null }) => res.value);
+    }
+    return typeof window !== 'undefined' ? localStorage.getItem(key) : null;
+  },
+  setItem: (key: string, value: string) => {
+    if (typeof window !== 'undefined' && (window as any).Capacitor?.Plugins?.Preferences) {
+      return (window as any).Capacitor.Plugins.Preferences.set({ key, value });
+    }
+    if (typeof window !== 'undefined') {
+      try { localStorage.setItem(key, value); } catch {}
+    }
+  },
+  removeItem: (key: string) => {
+    if (typeof window !== 'undefined' && (window as any).Capacitor?.Plugins?.Preferences) {
+      return (window as any).Capacitor.Plugins.Preferences.remove({ key });
+    }
+    if (typeof window !== 'undefined') {
+      try { localStorage.removeItem(key); } catch {}
+    }
+  },
+};
+
 function createSupabaseClient() {
   // Use import.meta.env for client-side (Vite build-time replacement)
   // Fall back to process.env for SSR (server-side rendering)
@@ -48,7 +73,7 @@ function createSupabaseClient() {
       fetch: createSupabaseFetch(SUPABASE_PUBLISHABLE_KEY),
     },
     auth: {
-      storage: typeof window !== 'undefined' ? localStorage : undefined,
+      storage: capacitorAuthStorage,
       persistSession: true,
       autoRefreshToken: true,
     }
