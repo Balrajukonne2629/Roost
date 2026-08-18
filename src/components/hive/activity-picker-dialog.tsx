@@ -12,6 +12,11 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 
+import {
+  cleanActivityDisplayName,
+  normalizeActivityKey,
+} from "@/lib/activity-normalization";
+
 interface Activity {
   id: string;
   name: string;
@@ -53,33 +58,34 @@ export function ActivityPickerDialog({ open, onSelect, onCancel }: Props) {
     }
   }, [open]);
 
-  const query = search.trim();
+  const queryKey = normalizeActivityKey(search);
+  const cleanQuery = cleanActivityDisplayName(search);
 
-  const filtered = query
-    ? activities.filter((a) => a.name.toLowerCase().includes(query.toLowerCase()))
+  const filtered = queryKey
+    ? activities.filter((a) => normalizeActivityKey(a.name).includes(queryKey))
     : activities;
 
   // Suggestions: show defaults that aren't in the user's activities yet
-  const activityNames = new Set(activities.map((a) => a.name.toLowerCase()));
-  const suggestions = DEFAULTS.filter((d) => !activityNames.has(d.toLowerCase()));
+  const activityKeys = new Set(activities.map((a) => normalizeActivityKey(a.name)));
+  const suggestions = DEFAULTS.filter((d) => !activityKeys.has(normalizeActivityKey(d)));
 
   const exactMatch = activities.find(
-    (a) => a.name.toLowerCase() === query.toLowerCase()
+    (a) => normalizeActivityKey(a.name) === queryKey
   );
-  const canCreate = query.length > 0 && !exactMatch;
+  const canCreate = cleanQuery.length > 0 && !exactMatch;
 
   const handleSelect = async (activity: Activity) => {
     onSelect(activity);
   };
 
   const handleCreate = async () => {
-    if (!user || !query) return;
+    if (!user || !cleanQuery) return;
     setCreating(true);
-    // Upsert so duplicates don't error; update last_used_at on conflict
+    // Upsert using cleaned display name
     const { data, error } = await supabase
       .from("study_activities")
       .upsert(
-        { user_id: user.id, name: query, last_used_at: new Date().toISOString() },
+        { user_id: user.id, name: cleanQuery, last_used_at: new Date().toISOString() },
         { onConflict: "user_id,name" }
       )
       .select("id, name, last_used_at")
@@ -92,7 +98,8 @@ export function ActivityPickerDialog({ open, onSelect, onCancel }: Props) {
 
   const handleSuggestionClick = async (name: string) => {
     if (!user) return;
-    const existing = activities.find((a) => a.name.toLowerCase() === name.toLowerCase());
+    const cleanName = cleanActivityDisplayName(name);
+    const existing = activities.find((a) => normalizeActivityKey(a.name) === normalizeActivityKey(cleanName));
     if (existing) {
       onSelect(existing);
       return;
@@ -100,7 +107,7 @@ export function ActivityPickerDialog({ open, onSelect, onCancel }: Props) {
     const { data, error } = await supabase
       .from("study_activities")
       .upsert(
-        { user_id: user.id, name, last_used_at: new Date().toISOString() },
+        { user_id: user.id, name: cleanName, last_used_at: new Date().toISOString() },
         { onConflict: "user_id,name" }
       )
       .select("id, name, last_used_at")
@@ -138,7 +145,7 @@ export function ActivityPickerDialog({ open, onSelect, onCancel }: Props) {
           {/* Existing / recent activities */}
           {filtered.length > 0 && (
             <div>
-              {!query && (
+              {!cleanQuery && (
                 <div className="text-[10.5px] uppercase tracking-wider text-muted-foreground px-2 py-1.5">
                   Recent
                 </div>
@@ -159,7 +166,7 @@ export function ActivityPickerDialog({ open, onSelect, onCancel }: Props) {
           )}
 
           {/* Suggestions (default list) — only shown when not searching */}
-          {!query && suggestions.length > 0 && (
+          {!cleanQuery && suggestions.length > 0 && (
             <div className="mt-1">
               <div className="text-[10.5px] uppercase tracking-wider text-muted-foreground px-2 py-1.5">
                 Suggestions
@@ -189,7 +196,7 @@ export function ActivityPickerDialog({ open, onSelect, onCancel }: Props) {
                 className="w-full justify-start gap-2 text-[13px] h-8"
               >
                 <Plus className="w-3.5 h-3.5" />
-                Create "{query}"
+                Create "{cleanQuery}"
               </Button>
             </div>
           )}

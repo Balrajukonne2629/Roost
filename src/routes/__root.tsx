@@ -38,7 +38,7 @@ function NotFoundComponent() {
 }
 
 function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
-  console.error(error);
+  console.error("[ROOST_RUNTIME_CRASH]", error);
   const router = useRouter();
   useEffect(() => {
     reportLovableError(error, { boundary: "tanstack_root_error_component" });
@@ -70,6 +70,20 @@ function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
             Go home
           </a>
         </div>
+
+        <details className="mt-6 text-left border border-border/60 rounded-lg p-3 bg-muted/30 text-[11px] font-mono text-muted-foreground">
+          <summary className="cursor-pointer font-sans text-[12px] font-medium text-foreground hover:underline">
+            Diagnostic Information
+          </summary>
+          <div className="mt-2 space-y-1 select-text overflow-x-auto">
+            <p className="font-semibold text-destructive">{error?.name || "Error"}: {error?.message || String(error)}</p>
+            {error?.stack && (
+              <pre className="text-[10px] opacity-80 whitespace-pre-wrap max-h-40 overflow-y-auto">
+                {error.stack}
+              </pre>
+            )}
+          </div>
+        </details>
       </div>
     </div>
   );

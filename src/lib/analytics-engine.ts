@@ -1,9 +1,16 @@
-/**
- * Centralized Analytics Engine
- *
- * Single source of truth for computing all personal and team analytics metrics
- * dynamically from study_sessions data. Timezone-safe and consolidated.
- */
+import {
+  cleanActivityDisplayName,
+  getCanonicalActivityName,
+  normalizeActivityKey,
+  isEquivalentActivity,
+} from "./activity-normalization";
+
+export {
+  cleanActivityDisplayName,
+  getCanonicalActivityName,
+  normalizeActivityKey,
+  isEquivalentActivity,
+};
 
 export interface StudySession {
   id: string;
@@ -13,6 +20,8 @@ export interface StudySession {
   ended_at: string | null;
   focus_seconds: number;
   break_seconds: number;
+  activity_id?: string | null;
+  study_activities?: { name: string } | null;
 }
 
 export interface ActivityBreakdownItem {
@@ -59,30 +68,36 @@ export function calculateIndividualStreak(userId: string, sessions: StudySession
   const dates = new Set<string>();
   for (const s of userSessions) {
     const d = new Date(s.started_at);
-    const dateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-    dates.add(dateStr);
+    if (!isNaN(d.getTime())) {
+      const year = d.getFullYear();
+      const month = String(d.getMonth() + 1).padStart(2, "0");
+      const day = String(d.getDate()).padStart(2, "0");
+      dates.add(`${year}-${month}-${day}`);
+    }
   }
 
-  const now = new Date();
-  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  const sortedDates = Array.from(dates).sort().reverse();
+  if (sortedDates.length === 0) return 0;
+
+  const today = new Date();
+  const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
 
   const yesterday = new Date();
-  yesterday.setDate(now.getDate() - 1);
+  yesterday.setDate(yesterday.getDate() - 1);
   const yesterdayStr = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, "0")}-${String(yesterday.getDate()).padStart(2, "0")}`;
 
-  if (!dates.has(todayStr) && !dates.has(yesterdayStr)) {
+  if (sortedDates[0] !== todayStr && sortedDates[0] !== yesterdayStr) {
     return 0;
   }
 
   let streak = 0;
-  let currentDate = dates.has(todayStr) ? now : yesterday;
+  let curr = new Date(sortedDates[0]);
 
   while (true) {
-    const currentStr = `${currentDate.getFullYear()}-${String(currentDate.getMonth() + 1).padStart(2, "0")}-${String(currentDate.getDate()).padStart(2, "0")}`;
-    if (dates.has(currentStr)) {
+    const currStr = `${curr.getFullYear()}-${String(curr.getMonth() + 1).padStart(2, "0")}-${String(curr.getDate()).padStart(2, "0")}`;
+    if (dates.has(currStr)) {
       streak++;
-      currentDate = new Date(currentDate);
-      currentDate.setDate(currentDate.getDate() - 1);
+      curr.setDate(curr.getDate() - 1);
     } else {
       break;
     }
@@ -163,7 +178,7 @@ export function calculateTodayFocusSeconds(userId: string, sessions: StudySessio
 }
 
 /**
- * Computes comprehensive PersonalAnalytics for a user.
+ * Computes comprehensive PersonalAnalytics for a single user.
  */
 export function computePersonalAnalytics(userId: string, sessions: StudySession[]): PersonalAnalytics {
   const userSessions = sessions.filter((s) => s.user_id === userId);
@@ -181,7 +196,7 @@ export function computePersonalAnalytics(userId: string, sessions: StudySession[
   let longestSessionSeconds = 0;
   let sessionCount = 0;
 
-  const byActivity = new Map<string, { totalFocusSeconds: number; sessionCount: number }>();
+  const byActivity = new Map<string, { name: string; totalFocusSeconds: number; sessionCount: number }>();
 
   for (const s of userSessions) {
     const t = new Date(s.started_at).getTime();
@@ -198,19 +213,28 @@ export function computePersonalAnalytics(userId: string, sessions: StudySession[
     if (t >= now - 30 * dayMs) monthlyFocusSeconds += fs;
     if (t >= now - 365 * dayMs) yearlyFocusSeconds += fs;
 
-    const activityName = s.subject || "Untagged";
-    const existing = byActivity.get(activityName);
+    const canonicalName = getCanonicalActivityName(s);
+    const key = normalizeActivityKey(canonicalName);
+    const existing = byActivity.get(key);
+
     if (existing) {
       existing.totalFocusSeconds += fs;
       existing.sessionCount += 1;
+      if (s.study_activities?.name && s.study_activities.name.trim()) {
+        existing.name = cleanActivityDisplayName(s.study_activities.name);
+      }
     } else {
-      byActivity.set(activityName, { totalFocusSeconds: fs, sessionCount: 1 });
+      byActivity.set(key, {
+        name: canonicalName,
+        totalFocusSeconds: fs,
+        sessionCount: 1,
+      });
     }
   }
 
-  const activityBreakdown: ActivityBreakdownItem[] = Array.from(byActivity.entries())
-    .map(([name, stat]) => ({
-      name,
+  const activityBreakdown: ActivityBreakdownItem[] = Array.from(byActivity.values())
+    .map((stat) => ({
+      name: stat.name,
       totalFocusSeconds: stat.totalFocusSeconds,
       sessionCount: stat.sessionCount,
     }))
@@ -258,7 +282,7 @@ export function computeTeamAnalytics(activeMemberIds: string[], sessions: StudyS
   let longestSessionSeconds = 0;
   let totalSessionCount = 0;
 
-  const byActivity = new Map<string, { totalFocusSeconds: number; sessionCount: number }>();
+  const byActivity = new Map<string, { name: string; totalFocusSeconds: number; sessionCount: number }>();
 
   for (const s of sessions) {
     if (!activeMemberIds.includes(s.user_id)) continue;
@@ -275,19 +299,28 @@ export function computeTeamAnalytics(activeMemberIds: string[], sessions: StudyS
     if (t >= now - 7 * dayMs) weeklyFocusSeconds += fs;
     if (t >= now - 30 * dayMs) monthlyFocusSeconds += fs;
 
-    const activityName = s.subject || "Untagged";
-    const existing = byActivity.get(activityName);
+    const canonicalName = getCanonicalActivityName(s);
+    const key = normalizeActivityKey(canonicalName);
+    const existing = byActivity.get(key);
+
     if (existing) {
       existing.totalFocusSeconds += fs;
       existing.sessionCount += 1;
+      if (s.study_activities?.name && s.study_activities.name.trim()) {
+        existing.name = cleanActivityDisplayName(s.study_activities.name);
+      }
     } else {
-      byActivity.set(activityName, { totalFocusSeconds: fs, sessionCount: 1 });
+      byActivity.set(key, {
+        name: canonicalName,
+        totalFocusSeconds: fs,
+        sessionCount: 1,
+      });
     }
   }
 
-  const activityBreakdown: ActivityBreakdownItem[] = Array.from(byActivity.entries())
-    .map(([name, stat]) => ({
-      name,
+  const activityBreakdown: ActivityBreakdownItem[] = Array.from(byActivity.values())
+    .map((stat) => ({
+      name: stat.name,
       totalFocusSeconds: stat.totalFocusSeconds,
       sessionCount: stat.sessionCount,
     }))

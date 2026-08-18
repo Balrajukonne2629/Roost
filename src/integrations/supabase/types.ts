@@ -266,9 +266,13 @@ export type Database = {
       }
       live_sessions: {
         Row: {
+          accumulated_break_seconds: number
           break_start: string | null
+          checkpoint_fired: boolean
+          checkpoint_seconds: number
           notes: string | null
           session_start: string | null
+          state_version: number
           status: string
           streak: number
           subject: string
@@ -277,9 +281,13 @@ export type Database = {
           user_id: string
         }
         Insert: {
+          accumulated_break_seconds?: number
           break_start?: string | null
+          checkpoint_fired?: boolean
+          checkpoint_seconds?: number
           notes?: string | null
           session_start?: string | null
+          state_version?: number
           status?: string
           streak?: number
           subject?: string
@@ -288,13 +296,59 @@ export type Database = {
           user_id: string
         }
         Update: {
+          accumulated_break_seconds?: number
           break_start?: string | null
+          checkpoint_fired?: boolean
+          checkpoint_seconds?: number
           notes?: string | null
           session_start?: string | null
+          state_version?: number
           status?: string
           streak?: number
           subject?: string
           today_hours?: number
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      notifications: {
+        Row: {
+          created_at: string
+          description: string
+          entity_id: string | null
+          entity_type: string | null
+          id: string
+          metadata: Json
+          read: boolean
+          title: string
+          type: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          description?: string
+          entity_id?: string | null
+          entity_type?: string | null
+          id?: string
+          metadata?: Json
+          read?: boolean
+          title: string
+          type: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          description?: string
+          entity_id?: string | null
+          entity_type?: string | null
+          id?: string
+          metadata?: Json
+          read?: boolean
+          title?: string
+          type?: string
           updated_at?: string
           user_id?: string
         }

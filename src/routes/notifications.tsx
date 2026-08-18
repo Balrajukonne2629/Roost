@@ -94,73 +94,75 @@ function NotificationCenterPage() {
   return (
     <div className="p-4 lg:p-6 max-w-[1400px] mx-auto space-y-5">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+      <div className="flex items-center justify-between gap-3">
         <div>
-          <div className="text-[11px] uppercase tracking-wider text-muted-foreground">Inbox & Alerts</div>
+          <div className="text-[11px] uppercase tracking-wider text-muted-foreground font-medium">Inbox & Alerts</div>
           <div className="flex items-center gap-2 mt-0.5">
-            <h1 className="text-lg font-semibold tracking-tight">Notification Center</h1>
+            <h1 className="text-lg font-semibold tracking-tight text-foreground">Notification Center</h1>
             {unreadCount > 0 && (
-              <Badge variant="secondary" className="bg-emerald-500/10 text-emerald-600 border-emerald-500/20 text-[11px] font-medium">
-                {unreadCount} Unread
+              <Badge variant="secondary" className="bg-emerald-500/10 text-emerald-600 border-emerald-500/20 text-[10.5px] px-1.5 py-0 font-medium">
+                {unreadCount}
               </Badge>
             )}
           </div>
         </div>
 
-        <div className="flex items-center gap-2 self-start sm:self-auto">
+        <div className="flex items-center gap-2 shrink-0">
           {!isOnline && (
-            <Badge variant="secondary" className="gap-1.5 text-[11px] bg-amber-500/10 text-amber-600 border-amber-500/20 font-medium">
-              <WifiOff className="w-3.5 h-3.5" /> Offline - showing cached notifications
+            <Badge variant="secondary" className="gap-1 text-[10.5px] px-2 py-0.5 bg-amber-500/10 text-amber-600 border-amber-500/20 font-medium">
+              <WifiOff className="w-3 h-3" /> Offline
             </Badge>
           )}
-
           <Button
             size="sm"
             variant="outline"
             onClick={handleMarkAllRead}
             disabled={unreadCount === 0}
-            className="h-8 text-[12px] gap-1.5"
+            className="h-8 text-[12px] px-2.5 gap-1.5"
           >
             <Check className="w-3.5 h-3.5" />
-            <span>Mark All as Read</span>
+            <span className="hidden sm:inline">Mark All Read</span>
+            <span className="sm:hidden">Read All</span>
           </Button>
         </div>
       </div>
 
       {/* Filter Tabs & Search Bar */}
-      <div className="flex flex-col md:flex-row gap-2">
-        <div className="relative flex-1 min-w-0">
+      <div className="space-y-2">
+        <div className="relative">
           <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="Search notifications by title or text..."
-            className="pl-8 h-8 text-[12.5px]"
+            placeholder="Search notifications..."
+            className="pl-8 h-8 text-[12.5px] bg-muted/20"
           />
         </div>
 
-        <Tabs value={filterTab} onValueChange={(v) => setFilterTab(v as any)}>
-          <TabsList className="h-8">
-            <TabsTrigger value="all" className="text-[12px]">All</TabsTrigger>
-            <TabsTrigger value="unread" className="text-[12px]">Unread ({unreadCount})</TabsTrigger>
-            <TabsTrigger value="tasks" className="text-[12px]">Tasks</TabsTrigger>
-            <TabsTrigger value="study" className="text-[12px]">Study</TabsTrigger>
-            <TabsTrigger value="calendar" className="text-[12px]">Calendar</TabsTrigger>
-            <TabsTrigger value="resources" className="text-[12px]">Resources</TabsTrigger>
-            <TabsTrigger value="team" className="text-[12px]">Team</TabsTrigger>
-            <TabsTrigger value="system" className="text-[12px]">System</TabsTrigger>
-          </TabsList>
-        </Tabs>
+        <div className="overflow-x-auto no-scrollbar pb-0.5">
+          <Tabs value={filterTab} onValueChange={(v) => setFilterTab(v as any)} className="w-full">
+            <TabsList className="h-8 p-0.5 bg-muted/40 inline-flex w-auto min-w-full sm:min-w-0">
+              <TabsTrigger value="all" className="text-[11.5px] px-2.5 py-1">All</TabsTrigger>
+              <TabsTrigger value="unread" className="text-[11.5px] px-2.5 py-1">Unread ({unreadCount})</TabsTrigger>
+              <TabsTrigger value="tasks" className="text-[11.5px] px-2.5 py-1">Tasks</TabsTrigger>
+              <TabsTrigger value="study" className="text-[11.5px] px-2.5 py-1">Study</TabsTrigger>
+              <TabsTrigger value="calendar" className="text-[11.5px] px-2.5 py-1">Calendar</TabsTrigger>
+              <TabsTrigger value="resources" className="text-[11.5px] px-2.5 py-1">Resources</TabsTrigger>
+              <TabsTrigger value="team" className="text-[11.5px] px-2.5 py-1">Team</TabsTrigger>
+              <TabsTrigger value="system" className="text-[11.5px] px-2.5 py-1">System</TabsTrigger>
+            </TabsList>
+          </Tabs>
+        </div>
       </div>
 
       {/* Notification Cards Feed */}
       {filteredNotifications.length === 0 && displayNotifications.length === 0 ? (
-        <div className="hive-card p-10 text-center text-[13px] text-muted-foreground">
+        <div className="hive-card p-8 text-center text-[13px] text-muted-foreground">
           <Bell className="w-6 h-6 mx-auto mb-2 opacity-40" />
           Your notification inbox is clean and empty!
         </div>
       ) : filteredNotifications.length === 0 ? (
-        <div className="hive-card p-10 text-center text-[13px] text-muted-foreground">
+        <div className="hive-card p-8 text-center text-[13px] text-muted-foreground">
           <Search className="w-5 h-5 mx-auto mb-2 opacity-40" />
           No notifications match your search or selected filter.
         </div>
@@ -174,36 +176,33 @@ function NotificationCenterPage() {
               <div
                 key={notif.id}
                 className={cn(
-                  "flex items-start justify-between gap-3 p-3.5 transition-colors",
+                  "flex items-center justify-between gap-2.5 px-3 py-2.5 transition-colors",
                   !notif.read ? "bg-muted/40 font-medium" : "hover:bg-muted/20 text-muted-foreground"
                 )}
               >
-                <div className="flex items-start gap-3 min-w-0 flex-1">
-                  <div className={cn("w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border mt-0.5", meta.className)}>
-                    <Icon className="w-4 h-4" />
+                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                  <div className={cn("w-7 h-7 rounded-md flex items-center justify-center shrink-0 border", meta.className)}>
+                    <Icon className="w-3.5 h-3.5" />
                   </div>
 
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex items-center gap-2 flex-wrap">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 truncate">
                       <span className={cn("text-[13px] truncate", !notif.read ? "text-foreground font-semibold" : "text-foreground/90")}>
                         {notif.title}
                       </span>
-
                       {!notif.read && (
-                        <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" title="Unread" />
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" title="Unread" />
                       )}
-
-                      <Badge variant="secondary" className={cn("text-[9.5px] px-1.5 py-0 font-normal", meta.className)}>
-                        {meta.label}
-                      </Badge>
                     </div>
 
-                    <p className="text-[12.5px] text-muted-foreground leading-snug">
-                      {notif.description}
-                    </p>
+                    {notif.description && (
+                      <p className="text-[12px] text-muted-foreground truncate leading-tight mt-0.5">
+                        {notif.description}
+                      </p>
+                    )}
 
-                    <div className="text-[11px] text-muted-foreground/80 pt-0.5 flex items-center gap-2">
-                      <span>{formatRelativeTime(notif.created_at)}</span>
+                    <div className="text-[10.5px] text-muted-foreground/75 mt-0.5">
+                      {formatRelativeTime(notif.created_at)}
                     </div>
                   </div>
                 </div>
@@ -215,11 +214,11 @@ function NotificationCenterPage() {
                       size="sm"
                       variant="ghost"
                       onClick={() => markAsRead(notif.id)}
-                      className="h-7 px-2 text-[11px] gap-1 hover:bg-muted text-muted-foreground hover:text-foreground"
+                      className="h-7 w-7 p-0 sm:w-auto sm:px-2 text-[11px] gap-1 text-muted-foreground hover:text-foreground"
                       title="Mark as read"
                     >
                       <Check className="w-3.5 h-3.5" />
-                      <span className="hidden sm:inline">Mark Read</span>
+                      <span className="hidden sm:inline">Read</span>
                     </Button>
                   )}
 
@@ -227,7 +226,7 @@ function NotificationCenterPage() {
                     size="sm"
                     variant="ghost"
                     onClick={() => deleteNotification(notif.id)}
-                    className="h-7 px-2 text-[11px] text-muted-foreground hover:text-destructive hover:bg-destructive/10"
+                    className="h-7 w-7 p-0 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
                     title="Delete notification"
                   >
                     <Trash2 className="w-3.5 h-3.5" />

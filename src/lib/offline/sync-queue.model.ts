@@ -5,6 +5,7 @@
  */
 
 import { getStorageAdapter } from "./platform-storage.adapter";
+import { getDeviceId } from "./device-identity";
 
 export type SyncOperation = "create" | "update" | "delete";
 
@@ -25,6 +26,8 @@ export interface SyncQueueItem {
   payload: Record<string, unknown>;
   createdAt: string;
   synced: boolean;
+  deviceId?: string;
+  userId?: string;
   retryCount?: number;
   lastError?: string;
   status?: QueueItemStatus;
@@ -87,6 +90,7 @@ export class SyncQueueManager implements ISyncQueue {
       payload,
       createdAt: new Date().toISOString(),
       synced: false,
+      deviceId: getDeviceId(),
       retryCount: 0,
       status: "pending",
     };

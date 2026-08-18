@@ -1,5 +1,6 @@
 {
   "name": "tanstack_start_ts",
+  "version": "4.0.0",
   "private": true,
   "sideEffects": false,
   "type": "module",
@@ -7,6 +8,9 @@
     "dev": "vite dev",
     "build": "vite build",
     "build:capacitor": "vite build --mode capacitor",
+    "build:desktop": "npx @tauri-apps/cli build",
+    "dev:desktop": "npx @tauri-apps/cli dev",
+    "tauri": "tauri",
     "build:dev": "vite build --mode development",
     "preview": "vite preview",
     "test": "node tests/run-tests.js",

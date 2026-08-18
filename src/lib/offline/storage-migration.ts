@@ -41,5 +41,8 @@ export function migrateLocalStorageKeys(): void {
   }
 }
 
-// Auto-run on load
+// Auto-run key mapping migration on load
 migrateLocalStorageKeys();
+
+export * from "./data-migration.service";
+

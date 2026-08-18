@@ -37,11 +37,21 @@ export interface WindowStats {
   activityBreakdown: ActivityStat[];
 }
 
+export interface DailyTrendPoint {
+  day: string;          // "Sun", "Mon", ...
+  date: string;         // "2026-08-15"
+  seconds: number;
+  hours: number;
+  sessionCount: number;
+  isToday: boolean;
+}
+
 export interface StudyAnalytics {
   today: WindowStats;
   yesterday: WindowStats;
   last7days: WindowStats;
   thisMonth: WindowStats;
+  dailyTrend: DailyTrendPoint[];
   loading: boolean;
   error: string | null;
   /** Manually re-fetch all windows */
@@ -53,6 +63,7 @@ export interface StudyAnalytics {
 interface SessionRow {
   focus_seconds: number;
   started_at: string;
+  subject: string;
   activity_id: string | null;
   // joined from study_activities via FK
   study_activities: { name: string } | null;
@@ -77,11 +88,13 @@ function compute(rows: SessionRow[], userId: string): WindowStats {
   const converted = rows.map((r, i) => ({
     id: `row-${i}`,
     user_id: userId,
-    subject: r.study_activities?.name ?? "Untagged",
+    subject: r.study_activities?.name || (r.subject && r.subject !== "—" ? r.subject : "") || "Untagged",
     started_at: r.started_at,
     ended_at: null,
     focus_seconds: r.focus_seconds,
     break_seconds: 0,
+    activity_id: r.activity_id,
+    study_activities: r.study_activities,
   }));
 
   const res = computePersonalAnalytics(userId, converted);
@@ -123,6 +136,7 @@ const EMPTY_ANALYTICS: StudyAnalytics = {
   yesterday: emptyWindow(),
   last7days: emptyWindow(),
   thisMonth: emptyWindow(),
+  dailyTrend: [],
   loading: false,
   error: null,
   refresh: () => {},
@@ -169,7 +183,7 @@ export function useStudyAnalytics(): StudyAnalytics {
       const { data, error } = await supabase
         .from("study_sessions")
         .select(
-          "focus_seconds, started_at, activity_id, study_activities(name)"
+          "focus_seconds, started_at, subject, activity_id, study_activities(name)"
         )
         .eq("user_id", user.id)
         .gte("started_at", fetchFrom)
@@ -190,12 +204,43 @@ export function useStudyAnalytics(): StudyAnalytics {
       const last7Rows: SessionRow[] = [];
       const monthRows: SessionRow[] = [];
 
+      const daySecondsMap = new Map<string, { seconds: number; count: number }>();
+
       for (const r of rows) {
         const at = r.started_at;
         if (at >= monthBegin) monthRows.push(r);
-        if (at >= sevenDaysAgo) last7Rows.push(r);
+        if (at >= sevenDaysAgo) {
+          last7Rows.push(r);
+          const d = new Date(at);
+          const dateKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+          const current = daySecondsMap.get(dateKey) || { seconds: 0, count: 0 };
+          current.seconds += r.focus_seconds || 0;
+          current.count += 1;
+          daySecondsMap.set(dateKey, current);
+        }
         if (at >= yesterdayStart && at < todayStart) yesterdayRows.push(r);
         if (at >= todayStart) todayRows.push(r);
+      }
+
+      // Build dailyTrend for 7 days
+      const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+      const dailyTrend: DailyTrendPoint[] = [];
+      const now = new Date();
+
+      for (let i = 6; i >= 0; i--) {
+        const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+        const dateKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+        const dayName = dayNames[d.getDay()];
+        const stats = daySecondsMap.get(dateKey) || { seconds: 0, count: 0 };
+
+        dailyTrend.push({
+          day: dayName,
+          date: dateKey,
+          seconds: stats.seconds,
+          hours: Math.round((stats.seconds / 3600) * 10) / 10,
+          sessionCount: stats.count,
+          isToday: i === 0,
+        });
       }
 
       const todayStats = compute(todayRows, user.id);
@@ -210,6 +255,7 @@ export function useStudyAnalytics(): StudyAnalytics {
         yesterday: compute(yesterdayRows, user.id),
         last7days: compute(last7Rows, user.id),
         thisMonth: compute(monthRows, user.id),
+        dailyTrend,
         loading: false,
         error: null,
       });

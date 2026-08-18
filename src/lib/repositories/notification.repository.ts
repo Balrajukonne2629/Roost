@@ -208,8 +208,9 @@ export class NotificationRepository implements IBaseRepository<NotificationItem>
   }
 
   public async create(item: NotificationInsert): Promise<NotificationItem> {
+    const defaultId = typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `notif-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`;
     const newItem: NotificationItem = {
-      id: item.id || `notif-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
+      id: item.id || defaultId,
       type: item.type,
       title: item.title,
       description: item.description,

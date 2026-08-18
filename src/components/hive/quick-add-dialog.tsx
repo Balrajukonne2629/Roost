@@ -133,7 +133,7 @@ function QuickAddBody({
         const targetKind: VaultKind = resourceKind === "note" ? "note" : detectKindFromUrl(url.trim());
         await addVaultLink({
           title: t,
-          url: url.trim() || null,
+          url: url.trim() || "",
           folder: folder || "Notes",
           kind: targetKind,
           tags: [],

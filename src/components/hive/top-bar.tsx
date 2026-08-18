@@ -1,4 +1,4 @@
-import { Bell, Command, LogOut, Menu, Moon, Plus, Search, Settings, Sun, User } from "lucide-react";
+import { Bell, Command, LogOut, Menu, Moon, Search, Settings, Sun, User } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTheme } from "@/lib/theme";
 import { Button } from "@/components/ui/button";
@@ -6,12 +6,64 @@ import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, C
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { useNavigate } from "@tanstack/react-router";
-import { openQuickAdd } from "@/lib/hive-store";
 import { colorForId, initialsFromName, useAuth } from "@/lib/auth";
 import { ProfileDialog } from "./profile-dialog";
 import { UniversalSearchDialog } from "./universal-search-dialog";
 import { useNotifications } from "@/lib/services/notification.service";
+import { formatDuration, useLiveSessions } from "@/lib/live-sessions";
+import { getMemberSessionMs } from "@/lib/analytics-engine";
+import { cn } from "@/lib/utils";
 import { toast } from "sonner";
+
+function DesktopLiveSessionPill() {
+  const { me } = useLiveSessions();
+  const { user } = useAuth();
+  const navigate = useNavigate();
+  const [now, setNow] = useState(Date.now());
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  if (!me) return null;
+  const isSessionActive =
+    me.status === "studying" ||
+    me.status === "coding" ||
+    me.status === "reading" ||
+    me.status === "break" ||
+    me.status === "paused";
+
+  if (!isSessionActive || !me.session_start) return null;
+
+  const sessionMs = getMemberSessionMs(me, now, user?.id || "");
+  const subjectLabel = me.subject && me.subject !== "—" ? me.subject : me.status;
+  const isBreak = me.status === "break" || me.status === "paused";
+
+  return (
+    <button
+      onClick={() => navigate({ to: "/timer" })}
+      className={cn(
+        "hidden lg:flex items-center gap-2 px-3 py-1 rounded-full border text-xs font-medium transition-all hover:bg-accent/80 cursor-pointer shrink-0",
+        isBreak
+          ? "border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400"
+          : "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+      )}
+      title="View Active Study Session"
+    >
+      <span
+        className={cn(
+          "w-2 h-2 rounded-full shrink-0",
+          isBreak ? "bg-amber-500" : "bg-emerald-500 animate-pulse"
+        )}
+      />
+      <span className="truncate max-w-[130px] font-medium text-foreground">{subjectLabel}</span>
+      <span className="font-mono text-[11px] tabular-nums font-semibold shrink-0">
+        {formatDuration(sessionMs)}
+      </span>
+    </button>
+  );
+}
 
 export function TopBar({ onOpenMobileNav }: { onOpenMobileNav?: () => void } = {}) {
   const { theme, toggle } = useTheme();
@@ -44,53 +96,38 @@ export function TopBar({ onOpenMobileNav }: { onOpenMobileNav?: () => void } = {
   return (
     <>
       {/* ─── DESKTOP HEADER (md and above) ─── */}
-      <header className="hidden md:flex sticky top-0 z-30 bg-background/85 backdrop-blur-md border-b items-center justify-between px-6 h-[72px] transition-all duration-200">
-        <div className="flex items-center gap-4 flex-1 max-w-xl">
+      <header className="hidden md:flex sticky top-0 z-30 bg-background/85 backdrop-blur-md border-b items-center justify-between px-5 h-13 transition-all duration-200">
+        <div className="flex items-center gap-4 flex-1 max-w-md">
           <button
             onClick={() => setOpen(true)}
-            className="flex items-center gap-2.5 h-11 w-full px-3.5 rounded-xl border bg-muted/40 hover:bg-muted transition-colors text-left"
+            className="flex items-center gap-2.5 h-9 w-full px-3 rounded-lg border bg-muted/40 hover:bg-muted transition-colors text-left"
           >
-            <Search className="w-4 h-4 text-muted-foreground shrink-0" />
-            <span className="text-[13px] text-muted-foreground flex-1 truncate">Search files, tasks, notes…</span>
+            <Search className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+            <span className="text-[12.5px] text-muted-foreground flex-1 truncate">Search files, tasks, notes…</span>
             <kbd className="flex text-[10px] text-muted-foreground items-center gap-0.5 border rounded px-1.5 py-0.5 bg-background">
               <Command className="w-2.5 h-2.5" />K
             </kbd>
           </button>
         </div>
 
-        <div className="flex items-center gap-3">
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" className="h-11 gap-2 text-[13px] px-4 rounded-xl border touch-target bg-background/50 hover:bg-muted">
-                <Plus className="w-4 h-4" /> <span>Quick add</span>
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-56">
-              <DropdownMenuLabel className="text-[11px] text-muted-foreground font-normal">Create</DropdownMenuLabel>
-              <DropdownMenuItem onSelect={() => openQuickAdd("task")}>New task<span className="ml-auto text-[10px] text-muted-foreground">⌘N</span></DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => openQuickAdd("project")}>New project</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => openQuickAdd("resource")}>Add resource</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => openQuickAdd("announcement")}>Post announcement</DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => navigate({ to: "/timer" })}>Start study session</DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+        <div className="flex items-center gap-2.5">
+          <DesktopLiveSessionPill />
 
-          <Button variant="ghost" size="icon" onClick={() => navigate({ to: "/notifications" })} className="h-11 w-11 rounded-xl border bg-background/50 hover:bg-muted relative touch-target" title="Notifications">
+          <Button variant="ghost" size="icon" onClick={() => navigate({ to: "/notifications" })} className="h-9 w-9 rounded-lg border bg-background/50 hover:bg-muted relative" title="Notifications">
             <Bell className="w-4 h-4" />
             {unreadCount > 0 && (
-              <span className="w-2 h-2 bg-emerald-500 rounded-full absolute top-2 right-2 border border-background" />
+              <span className="w-2 h-2 bg-emerald-500 rounded-full absolute top-1.5 right-1.5 border border-background" />
             )}
           </Button>
 
-          <Button variant="ghost" size="icon" className="h-11 w-11 rounded-xl border bg-background/50 hover:bg-muted touch-target" onClick={toggle} title="Toggle theme">
+          <Button variant="ghost" size="icon" className="h-9 w-9 rounded-lg border bg-background/50 hover:bg-muted" onClick={toggle} title="Toggle theme">
             {theme === "dark" ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
           </Button>
 
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <button className="rounded-full touch-target p-0.5 hover:opacity-90 transition-opacity">
-                <Avatar className="w-10 h-10 border">
+              <button className="rounded-full p-0.5 hover:opacity-90 transition-opacity">
+                <Avatar className="w-8.5 h-8.5 border">
                   {profile?.avatar_url && <AvatarImage src={profile.avatar_url} alt={displayName} />}
                   <AvatarFallback className="text-xs" style={{ backgroundColor: color + "22", color }}>{initials}</AvatarFallback>
                 </Avatar>
@@ -189,23 +226,6 @@ export function TopBar({ onOpenMobileNav }: { onOpenMobileNav?: () => void } = {
 
             {/* Action Buttons */}
             <div className="flex items-center gap-[10px] shrink-0">
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <button className="w-11 h-11 rounded-[14px] bg-muted/50 border border-border flex items-center justify-center text-foreground hover:bg-muted transition-colors focus:outline-none">
-                    <Plus className="w-5 h-5" />
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-56">
-                  <DropdownMenuLabel className="text-[11px] text-muted-foreground font-normal">Create</DropdownMenuLabel>
-                  <DropdownMenuItem onSelect={() => openQuickAdd("task")}>New task</DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => openQuickAdd("project")}>New project</DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => openQuickAdd("resource")}>Add resource</DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => openQuickAdd("announcement")}>Post announcement</DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem onSelect={() => navigate({ to: "/timer" })}>Start study session</DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-
               <Button
                 variant="ghost"
                 size="icon"

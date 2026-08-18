@@ -25,16 +25,23 @@ export const ANDROID_CHANNELS = {
     importance: 4, // High
   },
   timer: {
-    id: "roost_timer",
+    id: "roost_timer_v2",
     name: "Active Study Timer",
     description: "Silent status bar notification for ongoing study timer.",
-    importance: 2, // Low - silent in-place updates, no heads-up popups
+    importance: 2, // Low - silent in-place updates, no heads-up popups or sounds
   },
   calendar: {
     id: "roost_calendar",
     name: "Calendar Notifications",
     description: "Reminders for upcoming calendar events and deadlines.",
     importance: 4, // High
+  },
+  checkpoints: {
+    id: "study_checkpoints",
+    name: "Study Checkpoints",
+    description: "Custom sound & alert when a study checkpoint milestone is reached.",
+    importance: 4, // High
+    sound: "roost_checkpoint.wav",
   },
   system: {
     id: "roost_system",
@@ -89,6 +96,7 @@ export function sanitizeAndValidateDeepLink(path?: string | null): string {
 }
 
 export function getChannelIdForType(type: string): string {
+  if (type === "study_checkpoint" || type === "checkpoint_reached") return ANDROID_CHANNELS.checkpoints.id;
   if (type.startsWith("task")) return ANDROID_CHANNELS.tasks.id;
   if (type.startsWith("study")) return ANDROID_CHANNELS.study.id;
   if (type.startsWith("calendar")) return ANDROID_CHANNELS.calendar.id;
@@ -99,7 +107,7 @@ export function getDeepLinkPathForType(entityType?: string | null, type?: string
   let target = "/notifications";
   if (entityType === "task" || type?.startsWith("task")) target = "/tasks";
   else if (entityType === "calendar" || type?.startsWith("calendar")) target = "/calendar";
-  else if (entityType === "study_goal" || type?.startsWith("study")) target = "/timer";
+  else if (entityType === "study_goal" || type?.startsWith("study") || type === "study_checkpoint") target = "/timer";
   else if (entityType === "vault_item" || type?.startsWith("resource")) target = "/vault";
   else if (type === "workspace_announcement") target = "/announcements";
   else if (type?.startsWith("team")) target = "/team";
@@ -125,7 +133,7 @@ class AndroidLocalNotificationsService {
         id: ANDROID_CHANNELS.tasks.id,
         name: ANDROID_CHANNELS.tasks.name,
         description: ANDROID_CHANNELS.tasks.description,
-        importance: ANDROID_CHANNELS.tasks.importance,
+        importance: ANDROID_CHANNELS.tasks.importance as any,
         vibration: true,
       });
 
@@ -133,15 +141,31 @@ class AndroidLocalNotificationsService {
         id: ANDROID_CHANNELS.study.id,
         name: ANDROID_CHANNELS.study.name,
         description: ANDROID_CHANNELS.study.description,
-        importance: ANDROID_CHANNELS.study.importance,
+        importance: ANDROID_CHANNELS.study.importance as any,
         vibration: true,
       });
+
+      await LocalNotifications.createChannel({
+        id: ANDROID_CHANNELS.checkpoints.id,
+        name: ANDROID_CHANNELS.checkpoints.name,
+        description: ANDROID_CHANNELS.checkpoints.description,
+        importance: ANDROID_CHANNELS.checkpoints.importance as any,
+        sound: ANDROID_CHANNELS.checkpoints.sound,
+        vibration: true,
+      });
+
+      // Delete legacy timer channel so old devices clear old sound/importance configuration
+      try {
+        await LocalNotifications.deleteChannel({ id: "roost_timer" });
+      } catch {
+        // Ignored
+      }
 
       await LocalNotifications.createChannel({
         id: ANDROID_CHANNELS.timer.id,
         name: ANDROID_CHANNELS.timer.name,
         description: ANDROID_CHANNELS.timer.description,
-        importance: ANDROID_CHANNELS.timer.importance,
+        importance: ANDROID_CHANNELS.timer.importance as any,
         vibration: false,
       });
 
@@ -149,7 +173,7 @@ class AndroidLocalNotificationsService {
         id: ANDROID_CHANNELS.calendar.id,
         name: ANDROID_CHANNELS.calendar.name,
         description: ANDROID_CHANNELS.calendar.description,
-        importance: ANDROID_CHANNELS.calendar.importance,
+        importance: ANDROID_CHANNELS.calendar.importance as any,
         vibration: true,
       });
 
@@ -157,7 +181,7 @@ class AndroidLocalNotificationsService {
         id: ANDROID_CHANNELS.system.id,
         name: ANDROID_CHANNELS.system.name,
         description: ANDROID_CHANNELS.system.description,
-        importance: ANDROID_CHANNELS.system.importance,
+        importance: ANDROID_CHANNELS.system.importance as any,
         vibration: false,
       });
 
@@ -167,7 +191,17 @@ class AndroidLocalNotificationsService {
         await LocalNotifications.requestPermissions();
       }
 
-      // 3. Register Deep Link action listener with strict URL validation
+      // 3. Register Deep Link and Notification Received action listeners
+      LocalNotifications.addListener("localNotificationReceived", (notification) => {
+        console.log("[CHECKPOINT] Native notification received", notification);
+        console.log("[CHECKPOINT] Android notification posted", notification.id);
+        if (notification.id && typeof window !== "undefined") {
+          try {
+            localStorage.setItem(`roost_checkpoint_delivered_${notification.id}`, String(Date.now()));
+          } catch {}
+        }
+      });
+
       LocalNotifications.addListener("localNotificationActionPerformed", (action) => {
         const extra = action.notification.extra;
         if (extra && extra.deepLink && typeof window !== "undefined") {
@@ -182,6 +216,48 @@ class AndroidLocalNotificationsService {
     } catch {
       // Graceful fallback for non-native / test environments
     }
+  }
+
+  /**
+   * Check whether exact alarm capabilities and notification permissions are active.
+   */
+  public async checkExactAlarmCapability(): Promise<{
+    exactAlarmAvailable: boolean;
+    notificationsGranted: boolean;
+  }> {
+    if (!Capacitor.isNativePlatform()) {
+      return { exactAlarmAvailable: true, notificationsGranted: true };
+    }
+    try {
+      const status = await LocalNotifications.checkPermissions();
+      const notificationsGranted = status.display === "granted";
+      // Exact alarm is supported natively on Android with USE_EXACT_ALARM in manifest
+      return { exactAlarmAvailable: true, notificationsGranted };
+    } catch {
+      return { exactAlarmAvailable: false, notificationsGranted: false };
+    }
+  }
+
+  /**
+   * Check whether a specific checkpoint notification ID has been marked as delivered.
+   */
+  public isCheckpointDelivered(notifId: number): boolean {
+    if (typeof window === "undefined") return false;
+    try {
+      return !!localStorage.getItem(`roost_checkpoint_delivered_${notifId}`);
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Mark a specific checkpoint notification ID as delivered.
+   */
+  public markCheckpointDelivered(notifId: number): void {
+    if (typeof window === "undefined") return;
+    try {
+      localStorage.setItem(`roost_checkpoint_delivered_${notifId}`, String(Date.now()));
+    } catch {}
   }
 
   public async scheduleLocalNotification(item: NotificationItem): Promise<void> {
@@ -223,6 +299,81 @@ class AndroidLocalNotificationsService {
       });
     } catch {
       // Fallback
+    }
+  }
+
+  /**
+   * Schedule a native Android checkpoint notification at a specific future Date.
+   * Android OS AlarmManager handles delivering this with custom sound even when Roost
+   * is backgrounded, suspended, or screen is locked.
+   */
+  public async scheduleScheduledCheckpoint(
+    notifId: number,
+    subject: string,
+    checkpointLabel: string,
+    triggerDate: Date
+  ): Promise<void> {
+    if (!Capacitor.isNativePlatform()) return;
+
+    try {
+      const prefs = notificationPreferencesService.getPreferences();
+      if (!prefs.androidEnabled) return;
+
+      // Cancel any existing notification with this ID first
+      await this.cancelScheduledNotification(notifId);
+
+      const safeSubject = (subject || "Study Session").slice(0, 80);
+
+      console.log("[CHECKPOINT] Scheduling checkpoint", {
+        notificationId: notifId,
+        subject: safeSubject,
+        checkpointLabel,
+        targetTimestamp: triggerDate.getTime(),
+        targetDate: triggerDate.toISOString(),
+      });
+
+      await LocalNotifications.schedule({
+        notifications: [
+          {
+            id: notifId,
+            title: "🎯 Study checkpoint reached",
+            body: `${safeSubject} · ${checkpointLabel} completed`,
+            channelId: ANDROID_CHANNELS.checkpoints.id,
+            schedule: {
+              at: triggerDate,
+              allowWhileIdle: true,
+            },
+            sound: ANDROID_CHANNELS.checkpoints.sound,
+            silent: !prefs.sound,
+            extra: {
+              deepLink: "/timer",
+              entity_type: "study_goal",
+              type: "study_checkpoint",
+            },
+            actionTypeId: "OPEN_TARGET",
+          },
+        ],
+      });
+
+      console.log("[CHECKPOINT] Native schedule request completed", { notificationId: notifId });
+    } catch (e) {
+      console.error("[CHECKPOINT_NATIVE] Error scheduling native local checkpoint notification", e);
+    }
+  }
+
+  /**
+   * Cancel a scheduled native checkpoint notification (used on Pause, Break, or Stop).
+   */
+  public async cancelScheduledNotification(notifId: number): Promise<void> {
+    if (!Capacitor.isNativePlatform()) return;
+
+    try {
+      console.log("[CHECKPOINT] Cancelling native scheduled notification", { notificationId: notifId });
+      await LocalNotifications.cancel({
+        notifications: [{ id: notifId }],
+      });
+    } catch {
+      // Ignored
     }
   }
 }

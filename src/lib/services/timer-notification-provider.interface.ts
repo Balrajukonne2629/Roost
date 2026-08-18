@@ -23,4 +23,7 @@ export interface ITimerNotificationProvider {
 
   /** Display session completion summary notification */
   notifyCompleted(sessionName: string, focusSeconds: number): Promise<void>;
+
+  /** Optional action handler registration for native notification buttons */
+  setActionHandler?(handler: (action: "pause" | "resume" | "stop") => void): void;
 }

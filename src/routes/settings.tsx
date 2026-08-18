@@ -258,6 +258,10 @@ function SettingsPage() {
           <LogOut className="w-3.5 h-3.5" /> Sign out
         </Button>
       </div>
+
+      <div className="text-center pt-2 pb-4">
+        <span className="text-[11px] font-medium text-muted-foreground/75">Roost v3.0 · Study Checkpoints</span>
+      </div>
     </div>
   );
 }

@@ -1,20 +1,31 @@
-# Implementation Plan - Update App Version for Beta Release
+# Implementation Plan - Fix Sync Issues (JVM & Configuration)
 
-This plan outlines the steps to update the Android application version to `1.1` (versionCode `2`) for the first beta release, ensuring the application name remains "Roost".
+This plan addresses the sync issues reported in the IDE, primarily the incompatibility between the project's Gradle version and the system's Gradle JVM (Java 25).
+
+## Identified Issues
+1. **Incompatible Gradle JVM:** Gradle 8.11.1 does not support Java 25. The IDE sync fails with an "Incompatible Gradle JVM version" error.
+2. **Capacitor Sync Warnings:** Some files (like `capacitor.settings.gradle`) are being modified externally, which is expected but can cause IDE prompts.
 
 ## Proposed Changes
 
-### Build Configuration
+### 1. Upgrade Gradle Wrapper
+#### [MODIFY] [gradle-wrapper.properties](file:///C:/Roost%20Project/android/gradle/wrapper/gradle-wrapper.properties)
+- Update `distributionUrl` to **Gradle 9.7.0** to ensure full compatibility with Java 25.
 
+### 2. Update Android Gradle Plugin (AGP)
+#### [MODIFY] [build.gradle](file:///C:/Roost%20Project/android/build.gradle)
+- Update AGP to **9.3.1** to match the new Gradle version.
+
+### 3. Robust Google Services Application
 #### [MODIFY] [app/build.gradle](file:///C:/Roost%20Project/android/app/build.gradle)
-- Update `versionCode` from `1` to `2`.
-- Update `versionName` from `"1.0"` to `"1.1"`.
+- Improve the `google-services.json` check to avoid potential sync issues.
+- Update `compileOptions` to use a modern Java version (e.g., VERSION_21 or VERSION_24).
 
 ## Verification Plan
 
 ### Automated Tests
-- Run `./gradlew :app:assembleDebug` to ensure the project still builds successfully.
+- Run `./gradlew :app:assembleDebug` from the command line using the new wrapper.
+- Run `gradle_sync` in the IDE to verify the error is resolved.
 
 ### Manual Verification
-- Verify the `versionCode` and `versionName` in the generated build artifact (optional, assembly is usually sufficient).
-- Confirm that the `app_name` string in `strings.xml` remains "Roost".
+- Check if the IDE syncs without the "Incompatible Gradle JVM version" warning.

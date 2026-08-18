@@ -7,8 +7,9 @@ import { saveOfflineStudySession } from "@/lib/offline/offline-sessions-cache";
 
 import { studySessionsRepository as ssRepo, type StudySessionRow } from "@/lib/repositories/study-sessions.repository";
 import { calculateIndividualStreak, calculateTeamStreak, calculateTodayFocusSeconds } from "@/lib/analytics-engine";
+import { cleanActivityDisplayName, normalizeActivityKey } from "@/lib/activity-normalization";
 
-export type LiveStatus = "studying" | "break" | "coding" | "reading" | "online" | "offline";
+export type LiveStatus = "studying" | "break" | "coding" | "reading" | "online" | "offline" | "paused";
 
 export interface LiveSessionRow {
   user_id: string;
@@ -36,6 +37,7 @@ export interface Member {
   today_hours: number;
   streak: number;
   online: boolean;
+  updated_at?: string | null;
 }
 
 interface Ctx {
@@ -195,8 +197,50 @@ export function LiveSessionsProvider({ children }: { children: ReactNode }) {
       console.warn("[STUDY_TIMER_TRACE] Step 4 ERROR: meIdRef.current is null");
       return;
     }
-    const { activity_id, ...rest } = payload;
-    const sessionPayload = { user_id: id, ...rest, activity_id: activity_id ?? null };
+    const { activity_id, subject, ...rest } = payload;
+    let finalActivityId = activity_id ?? null;
+    let finalSubject = cleanActivityDisplayName(subject);
+
+    if (finalSubject && finalSubject !== "—") {
+      try {
+        const { data: userActivities } = await supabase
+          .from("study_activities")
+          .select("id, name")
+          .eq("user_id", id);
+
+        const targetKey = normalizeActivityKey(finalSubject);
+        const matched = (userActivities ?? []).find(
+          (a) => normalizeActivityKey(a.name) === targetKey
+        );
+
+        if (matched) {
+          finalActivityId = matched.id;
+          finalSubject = matched.name; // Reuse canonical display name (e.g. "FLAT")
+        } else if (!finalActivityId && networkStatusService.isOnline) {
+          const { data: created } = await supabase
+            .from("study_activities")
+            .upsert(
+              { user_id: id, name: finalSubject, last_used_at: new Date().toISOString() },
+              { onConflict: "user_id,name" }
+            )
+            .select("id, name")
+            .maybeSingle();
+          if (created?.id) {
+            finalActivityId = created.id;
+            finalSubject = created.name;
+          }
+        }
+      } catch {
+        // Fallback gracefully
+      }
+    }
+
+    const sessionPayload = {
+      user_id: id,
+      subject: finalSubject || "Untagged",
+      ...rest,
+      activity_id: finalActivityId,
+    };
     console.log("[STUDY_TIMER_TRACE] Step 5: Session payload constructed", sessionPayload);
 
     if (networkStatusService.isOnline) {
@@ -208,8 +252,8 @@ export function LiveSessionsProvider({ children }: { children: ReactNode }) {
         console.error("[STUDY_TIMER_TRACE] Step 6 EXCEPTION: studySessionsRepository.create() threw error!", err);
         throw err;
       }
-      if (activity_id) {
-        await supabase.from("study_activities").update({ last_used_at: new Date().toISOString() }).eq("id", activity_id);
+      if (finalActivityId) {
+        await supabase.from("study_activities").update({ last_used_at: new Date().toISOString() }).eq("id", finalActivityId);
       }
     } else {
       console.log("[STUDY_TIMER_TRACE] Step 6 (Offline Mode): Saving to offline cache & sync queue");
@@ -252,6 +296,7 @@ export function LiveSessionsProvider({ children }: { children: ReactNode }) {
         today_hours: getTodayHoursForUser(p.id),
         streak: getStreakForUser(p.id),
         online,
+        updated_at: s?.updated_at ?? null,
       };
     }).sort((a, b) => a.name.localeCompare(b.name));
   }, [profiles, sessions, studySessions, onlineIds, user?.id]);

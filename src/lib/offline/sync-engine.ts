@@ -11,7 +11,7 @@ import { syncQueueManager, type SyncQueueItem } from "./sync-queue.model";
 import { studySessionsRepository, type StudySessionInsert } from "@/lib/repositories/study-sessions.repository";
 import { tasksRepository, type TaskInsert, type TaskUpdate } from "@/lib/repositories/tasks.repository";
 import { calendarEventsRepository, type CalendarEventInsert, type CalendarEventUpdate } from "@/lib/repositories/calendar-events.repository";
-import { recordSyncEvent } from "./sync-center";
+import { recordSyncEvent } from "./sync-history";
 import { resolveConflict } from "./conflict-resolver";
 
 type SyncListener = () => void;

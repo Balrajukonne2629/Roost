@@ -1,7 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
-import { askAssistant } from "@/lib/assistant.functions";
-import { useServerFn } from "@tanstack/react-start";
+import { askAssistant } from "@/lib/services/ai-assistant.service";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Sparkles, Send, Loader2, User } from "lucide-react";
@@ -24,7 +23,6 @@ export const Route = createFileRoute("/assistant")({
 interface Msg { role: "user" | "assistant"; content: string }
 
 function AssistantPage() {
-  const ask = useServerFn(askAssistant);
   const [messages, setMessages] = useState<Msg[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
@@ -40,7 +38,7 @@ function AssistantPage() {
     setInput("");
     setBusy(true);
     try {
-      const res = await ask({ data: { messages: next } });
+      const res = await askAssistant({ messages: next });
       setMessages((m) => [...m, { role: "assistant", content: res.content || "…" }]);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Failed to reach assistant");

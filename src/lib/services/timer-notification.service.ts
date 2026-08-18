@@ -34,14 +34,32 @@ export class TimerNotificationService {
     return this.provider;
   }
 
+  public setActionHandler(handler: (action: "pause" | "resume" | "stop") => void): void {
+    if (this.provider?.setActionHandler) {
+      try {
+        this.provider.setActionHandler(handler);
+      } catch {
+        // Ignored
+      }
+    }
+  }
+
   public async requestPermission(): Promise<boolean> {
-    return await this.provider.requestPermission();
+    try {
+      return await this.provider.requestPermission();
+    } catch {
+      return false;
+    }
   }
 
   public async startSession(sessionName: string, elapsedSeconds = 0): Promise<void> {
     if (!this.isEnabled) return;
-    await this.provider.requestPermission();
-    await this.provider.showOrUpdate("running", sessionName, elapsedSeconds);
+    try {
+      await this.provider.requestPermission();
+      await this.provider.showOrUpdate("running", sessionName, elapsedSeconds);
+    } catch {
+      // Ignored
+    }
   }
 
   public async updateSession(
@@ -50,16 +68,28 @@ export class TimerNotificationService {
     elapsedSeconds: number
   ): Promise<void> {
     if (!this.isEnabled) return;
-    await this.provider.showOrUpdate(status, sessionName, elapsedSeconds);
+    try {
+      await this.provider.showOrUpdate(status, sessionName, elapsedSeconds);
+    } catch {
+      // Ignored
+    }
   }
 
   public async completeSession(sessionName: string, focusSeconds: number): Promise<void> {
     if (!this.isEnabled) return;
-    await this.provider.notifyCompleted(sessionName, focusSeconds);
+    try {
+      await this.provider.notifyCompleted(sessionName, focusSeconds);
+    } catch {
+      // Ignored
+    }
   }
 
   public async dismiss(): Promise<void> {
-    await this.provider.dismiss();
+    try {
+      await this.provider.dismiss();
+    } catch {
+      // Ignored
+    }
   }
 }
 

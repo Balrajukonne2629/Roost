@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "457930345451",
+    "project_id": "roost-dcc71",
+    "storage_bucket": "roost-dcc71.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:457930345451:android:742dcdaf2dd0fb5cce67ae",
+        "android_client_info": {
+          "package_name": "com.roost.academic"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDNSQ7be5RSOUBvag0gsbXyZu1mDDVdWSg"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
