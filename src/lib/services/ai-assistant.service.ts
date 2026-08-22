@@ -3,6 +3,11 @@
  *
  * Connects securely to the Supabase 'ai-assistant' Edge Function without requiring
  * Node.js server runtimes, AsyncLocalStorage, or client-side secrets.
+ *
+ * HARD SECURITY CONSTRAINT:
+ * The Edge Function never has SUPABASE_SERVICE_ROLE_KEY and does not perform database
+ * queries. All quantitative analytics and ground-truth values are computed client-side
+ * via HiveIntentRouter / analytics-engine and passed as grounded context.
  */
 
 import { supabase } from "@/integrations/supabase/client";

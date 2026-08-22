@@ -1,5 +1,16 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 
+/**
+ * ARCHITECTURAL & SECURITY HARD CONSTRAINT:
+ *
+ * 1. This Edge Function must NEVER receive or use SUPABASE_SERVICE_ROLE_KEY.
+ * 2. It does not perform direct database queries or raw table operations.
+ * 3. All arithmetic, row filtering, and telemetry aggregation are computed
+ *    deterministically on the client using 'analytics-engine.ts' and RLS-scoped repositories.
+ * 4. This function serves strictly as an unprivileged LLM synthesis proxy. When grounding
+ *    is required, the client passes pre-computed 'HiveQueryResult' basis payloads in the prompt.
+ */
+
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",

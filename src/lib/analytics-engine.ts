@@ -967,3 +967,186 @@ export function queryPendingTaskSummary(
   };
 }
 
+export interface CalendarEventInput {
+  id: string;
+  user_id?: string;
+  title: string;
+  start_time: string;
+  end_time: string;
+}
+
+export interface DailyBucket {
+  date: string; // YYYY-MM-DD
+  focusHours: number;
+  focusSeconds: number;
+  sessionsCount: number;
+  tasksCompletedCount: number;
+  eventsCount: number;
+}
+
+export interface RecapSummaryValue {
+  timeframe: "day" | "week" | "month";
+  rangeStart: string;
+  rangeEnd: string;
+  totalFocusHours: number;
+  totalFocusSeconds: number;
+  totalSessions: number;
+  tasksCompletedCount: number;
+  legacyCompletedTasksCount: number;
+  eventsAttendedCount: number;
+  peakFocusDay: { date: string; focusHours: number } | null;
+  dailyBuckets: DailyBucket[];
+  topActivities: { name: string; hours: number; percentage: number }[];
+}
+
+/**
+ * 6. Query multi-entity recap summary (day, week, month).
+ * Contract: type = "calculation".
+ */
+export function queryRecapSummary(
+  userId: string,
+  sessions: StudySession[],
+  todos: TodoItemInput[] = [],
+  calendarEvents: CalendarEventInput[] = [],
+  range: "day" | "week" | "month" = "week",
+  nowMs: number = Date.now()
+): HiveQueryResult<RecapSummaryValue> {
+  const dayMs = 24 * 3600 * 1000;
+  let rangeStartMs = nowMs - 7 * dayMs;
+  let rangeLabel = "past 7 days";
+
+  if (range === "day") {
+    rangeStartMs = nowMs - dayMs;
+    rangeLabel = "past 24 hours";
+  } else if (range === "month") {
+    rangeStartMs = nowMs - 30 * dayMs;
+    rangeLabel = "past 30 days";
+  }
+
+  // Filter study sessions
+  const matchingSessions = sessions.filter((s) => {
+    if (s.user_id !== userId) return false;
+    const t = new Date(s.started_at).getTime();
+    return t >= rangeStartMs && t <= nowMs;
+  });
+
+  // Filter completed tasks
+  let rangeCompletedTasks = 0;
+  let legacyCompletedTasks = 0;
+  const tasksByDay = new Map<string, number>();
+
+  for (const t of todos) {
+    if (t.creator_id && t.creator_id !== userId) continue;
+    if (t.status === "done") {
+      if (t.completed_at) {
+        const cTime = new Date(t.completed_at).getTime();
+        if (cTime >= rangeStartMs && cTime <= nowMs) {
+          rangeCompletedTasks++;
+          const dayKey = t.completed_at.slice(0, 10);
+          tasksByDay.set(dayKey, (tasksByDay.get(dayKey) || 0) + 1);
+        }
+      } else {
+        legacyCompletedTasks++;
+      }
+    }
+  }
+
+  // Filter calendar events
+  const matchingEvents = calendarEvents.filter((e) => {
+    if (e.user_id && e.user_id !== userId) return false;
+    const sTime = new Date(e.start_time).getTime();
+    return sTime >= rangeStartMs && sTime <= nowMs;
+  });
+
+  const eventsByDay = new Map<string, number>();
+  for (const e of matchingEvents) {
+    const dayKey = e.start_time.slice(0, 10);
+    eventsByDay.set(dayKey, (eventsByDay.get(dayKey) || 0) + 1);
+  }
+
+  // Multi-entity daily buckets
+  const bucketsByDay = new Map<string, { seconds: number; sessions: number }>();
+  const byActivity = new Map<string, number>();
+  let totalFocusSec = 0;
+
+  for (const s of matchingSessions) {
+    const fs = s.focus_seconds || 0;
+    totalFocusSec += fs;
+    const dayKey = s.started_at.slice(0, 10);
+    const cur = bucketsByDay.get(dayKey) || { seconds: 0, sessions: 0 };
+    cur.seconds += fs;
+    cur.sessions += 1;
+    bucketsByDay.set(dayKey, cur);
+
+    const canon = getCanonicalActivityName(s);
+    const key = normalizeActivityKey(canon);
+    byActivity.set(key, (byActivity.get(key) || 0) + fs);
+  }
+
+  // Assemble distinct date keys across sessions, tasks, and events
+  const allDays = new Set<string>([
+    ...bucketsByDay.keys(),
+    ...tasksByDay.keys(),
+    ...eventsByDay.keys(),
+  ]);
+
+  const dailyBuckets: DailyBucket[] = Array.from(allDays)
+    .sort()
+    .map((day) => {
+      const sInfo = bucketsByDay.get(day) || { seconds: 0, sessions: 0 };
+      return {
+        date: day,
+        focusHours: Number((sInfo.seconds / 3600).toFixed(2)),
+        focusSeconds: sInfo.seconds,
+        sessionsCount: sInfo.sessions,
+        tasksCompletedCount: tasksByDay.get(day) || 0,
+        eventsCount: eventsByDay.get(day) || 0,
+      };
+    });
+
+  let peakDay: { date: string; focusHours: number } | null = null;
+  for (const b of dailyBuckets) {
+    if (!peakDay || b.focusHours > peakDay.focusHours) {
+      if (b.focusHours > 0) {
+        peakDay = { date: b.date, focusHours: b.focusHours };
+      }
+    }
+  }
+
+  const topActivities = Array.from(byActivity.entries())
+    .map(([name, sec]) => ({
+      name,
+      hours: Number((sec / 3600).toFixed(2)),
+      percentage: totalFocusSec > 0 ? Math.round((sec / totalFocusSec) * 100) : 0,
+    }))
+    .sort((a, b) => b.hours - a.hours);
+
+  const hasSufficientData = matchingSessions.length > 0 || rangeCompletedTasks > 0;
+
+  return {
+    type: "calculation",
+    status: hasSufficientData ? "ok" : "insufficient_data",
+    value: {
+      timeframe: range,
+      rangeStart: new Date(rangeStartMs).toISOString(),
+      rangeEnd: new Date(nowMs).toISOString(),
+      totalFocusHours: Number((totalFocusSec / 3600).toFixed(2)),
+      totalFocusSeconds: totalFocusSec,
+      totalSessions: matchingSessions.length,
+      tasksCompletedCount: rangeCompletedTasks,
+      legacyCompletedTasksCount: legacyCompletedTasks,
+      eventsAttendedCount: matchingEvents.length,
+      peakFocusDay: peakDay,
+      dailyBuckets,
+      topActivities,
+    },
+    basis: {
+      rowCount: matchingSessions.length + rangeCompletedTasks + matchingEvents.length,
+      source: "study_sessions UNION todos UNION calendar_events",
+      dateRange: { start: new Date(rangeStartMs).toISOString(), end: new Date(nowMs).toISOString() },
+      description: `Aggregated ${matchingSessions.length} sessions, ${rangeCompletedTasks} completed tasks, and ${matchingEvents.length} events for user ${userId} across ${rangeLabel}.`,
+    },
+  };
+}
+
+

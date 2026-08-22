@@ -37,15 +37,24 @@
   3. `queryWeekOverWeekConsistency`: Compares current 7-day window with prior 7-day window (session count + focus duration delta).
   4. `queryGoalProgress`: Correlates actual focus hours with configured goals in `study_goals`.
   5. `queryPendingTaskSummary`: Aggregates active tasks, overdue counts, and top priorities.
+  6. `queryRecapSummary`: Multi-entity time-bucket aggregator across `study_sessions`, `todos` (with legacy null `completed_at` handling), and `calendar_events` for daily, weekly, and monthly recaps.
 
-### E. Android Home-Screen Widgets Rebuild (Jetpack Glance)
+### E. Hive Intent Router (Client-Side Deterministic Dispatch)
+- Built `src/lib/hive-intent-router.ts`:
+  - Deterministically pattern-matches natural language questions to pure `analytics-engine.ts` query functions.
+  - Extracts subject/activity names and timeframes (`today`, `this_week`, `this_month`, `all_time`, etc.).
+  - Executes pure mathematical query functions directly with zero LLM hallucinations and zero token cost.
+  - Returns `unsupported_request` for unmatched/ambiguous queries.
+- Added strict architectural constraint to `supabase/functions/ai-assistant/index.ts` and `src/lib/services/ai-assistant.service.ts` forbidding `SUPABASE_SERVICE_ROLE_KEY`.
+
+### F. Android Home-Screen Widgets Rebuild (Jetpack Glance)
 1. **Security Hardening**: Deprecated `RoostWidgetHttpSync.kt` and eliminated direct unauthenticated REST calls from native widget callbacks. Native buttons now mutate local `SharedPreferences` and refresh widgets locally via `GlanceAppWidget.updateAll()`. Authoritative writes are handled exclusively by `LiveSessionsProvider` with valid auth.
 2. **State Synchronization Bridge**: Connected `roostWidgetBridge.syncSession(...)` into `startTimer()`, `pauseTimer()`, `resumeTimer()`, `stopTimer()`, and added a reactive `useEffect` listener in `LiveSessionsProvider`.
 3. **Modern Design System**: Replaced legacy colors in `RoostTheme.kt` with `DESIGN.md` Slate tokens (`#020617`, `#0F172A`, `#1E293B`, `#334155`, `#F1F5F9`) and status accents (`#10B981`, `#F59E0B`, `#6366F1`, `#06B6D4`).
 4. **Glance Layouts**: Rebuilt `RoostFocusWidget.kt` (Small 2x1/2x2, Medium 4x2), `RoostTodayWidget.kt` (Command Center 4x4), and `RoostBreakdownWidget.kt` (Breakdown 4x2/4x4) with `SizeMode.Responsive`, 16.dp corner radius, and tabular typography.
 5. **Compilation**: Verified clean native Gradle compilation with `./gradlew assembleDebug` (Debug APK built).
 
-### F. Ponytail Simplification Cleanup
+### G. Ponytail Simplification Cleanup
 - Replaced duplicate `fmtDuration` helper functions with `formatHumanHours` from `analytics-engine.ts`.
 - Simplified task priority switch statement to map lookup.
 - Simplified Map initialization logic in `analytics-engine.ts`.
@@ -58,7 +67,7 @@
 | Verification Gate | Command | Result |
 | :--- | :--- | :--- |
 | TypeScript Check | `npx tsc --noEmit` | **0 errors, 0 warnings** |
-| Test Suite | `npm test` | **123 / 123 Passed (100%)** |
+| Test Suite | `npm test` | **126 / 126 Passed (100%)** |
 | Android Build | `.\gradlew assembleDebug` | **BUILD SUCCESSFUL** |
 
 ---
