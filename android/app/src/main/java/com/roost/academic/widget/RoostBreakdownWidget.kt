@@ -1,7 +1,6 @@
 package com.roost.academic.widget
 
 import android.content.Context
-import android.net.Uri
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -20,8 +19,6 @@ import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import androidx.glance.appwidget.SizeMode
-import androidx.glance.appwidget.action.ActionCallback
-import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
 import androidx.glance.background
@@ -30,27 +27,22 @@ import androidx.glance.layout.Box
 import androidx.glance.layout.Column
 import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
-import androidx.glance.layout.fillMaxHeight
 import androidx.glance.layout.fillMaxSize
 import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
 import androidx.glance.layout.padding
-import androidx.glance.layout.size
 import androidx.glance.layout.width
 import androidx.glance.text.FontFamily
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import com.roost.academic.MainActivity
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 class RoostBreakdownWidget : GlanceAppWidget() {
 
     companion object {
-        val MEDIUM_RECTANGLE = DpSize(260.dp, 140.dp)
-        val LARGE_RECTANGLE = DpSize(280.dp, 220.dp)
+        val MEDIUM_RECTANGLE = DpSize(240.dp, 130.dp)
+        val LARGE_RECTANGLE = DpSize(280.dp, 200.dp)
 
         val PARAM_ROUTE = ActionParameters.Key<String>("route")
     }
@@ -95,8 +87,8 @@ class RoostBreakdownWidget : GlanceAppWidget() {
             modifier = GlanceModifier
                 .fillMaxSize()
                 .background(RoostTheme.BackgroundColors)
-                .cornerRadius(22.dp)
-                .padding(14.dp)
+                .cornerRadius(16.dp)
+                .padding(12.dp)
                 .clickable(actionStartActivity<MainActivity>(actionParametersOf(PARAM_ROUTE to "roost://app/analytics"))),
             contentAlignment = Alignment.TopStart
         ) {
@@ -110,7 +102,7 @@ class RoostBreakdownWidget : GlanceAppWidget() {
                         text = "TODAY'S BREAKDOWN",
                         style = TextStyle(
                             color = RoostTheme.TextMutedColors,
-                            fontSize = 11.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.Bold
                         )
                     )
@@ -118,21 +110,21 @@ class RoostBreakdownWidget : GlanceAppWidget() {
                     Box(
                         modifier = GlanceModifier
                             .background(RoostTheme.ElevatedColors)
-                            .cornerRadius(8.dp)
+                            .cornerRadius(4.dp)
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                     ) {
                         Text(
                             text = if (totalSessions > 0) "$totalSessions Sessions" else "0 Sessions",
                             style = TextStyle(
                                 color = RoostTheme.TextSecondaryColors,
-                                fontSize = 10.sp,
+                                fontSize = 9.sp,
                                 fontWeight = FontWeight.Medium
                             )
                         )
                     }
                 }
 
-                Spacer(modifier = GlanceModifier.height(4.dp))
+                Spacer(modifier = GlanceModifier.height(3.dp))
 
                 // Total Study Time Hero
                 Row(
@@ -143,7 +135,7 @@ class RoostBreakdownWidget : GlanceAppWidget() {
                         text = formattedToday,
                         style = TextStyle(
                             color = RoostTheme.TextPrimaryColors,
-                            fontSize = 24.sp,
+                            fontSize = 20.sp,
                             fontWeight = FontWeight.Bold,
                             fontFamily = FontFamily.Monospace
                         )
@@ -153,13 +145,13 @@ class RoostBreakdownWidget : GlanceAppWidget() {
                         text = "Total Focus",
                         style = TextStyle(
                             color = RoostTheme.AccentColors,
-                            fontSize = 12.sp,
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.Medium
                         )
                     )
                 }
 
-                Spacer(modifier = GlanceModifier.height(6.dp))
+                Spacer(modifier = GlanceModifier.height(5.dp))
 
                 // Breakdown Items List
                 if (breakdownList.isEmpty()) {
@@ -168,20 +160,20 @@ class RoostBreakdownWidget : GlanceAppWidget() {
                             .fillMaxWidth()
                             .defaultWeight()
                             .background(RoostTheme.ElevatedColors)
-                            .cornerRadius(10.dp)
-                            .padding(8.dp),
+                            .cornerRadius(8.dp)
+                            .padding(6.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = "No study sessions recorded today",
                             style = TextStyle(
-                                color = RoostTheme.TextSecondaryColors,
+                                color = RoostTheme.TextMutedColors,
                                 fontSize = 11.sp
                             )
                         )
                     }
                 } else {
-                    val maxItems = if (size.height > 180.dp) 4 else 3
+                    val maxItems = if (size.height > 170.dp) 4 else 3
                     val displayItems = breakdownList.take(maxItems)
 
                     Column(modifier = GlanceModifier.fillMaxWidth().defaultWeight()) {
@@ -192,29 +184,27 @@ class RoostBreakdownWidget : GlanceAppWidget() {
                             Row(
                                 modifier = GlanceModifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 2.dp),
+                                    .padding(vertical = 1.5.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                // Subject Name with bullet
                                 Text(
                                     text = "● ${item.name}",
                                     maxLines = 1,
                                     style = TextStyle(
                                         color = RoostTheme.TextPrimaryColors,
-                                        fontSize = 12.sp,
+                                        fontSize = 11.sp,
                                         fontWeight = FontWeight.Medium
                                     ),
                                     modifier = GlanceModifier.defaultWeight()
                                 )
 
-                                Spacer(modifier = GlanceModifier.width(6.dp))
+                                Spacer(modifier = GlanceModifier.width(4.dp))
 
-                                // Duration & Percentage
                                 Text(
                                     text = "$itemDuration$percentText",
                                     style = TextStyle(
                                         color = RoostTheme.AccentColors,
-                                        fontSize = 11.sp,
+                                        fontSize = 10.sp,
                                         fontWeight = FontWeight.Medium,
                                         fontFamily = FontFamily.Monospace
                                     )
@@ -224,7 +214,7 @@ class RoostBreakdownWidget : GlanceAppWidget() {
                     }
                 }
 
-                Spacer(modifier = GlanceModifier.height(6.dp))
+                Spacer(modifier = GlanceModifier.height(5.dp))
 
                 // Bottom Action Button
                 Button(
@@ -234,7 +224,7 @@ class RoostBreakdownWidget : GlanceAppWidget() {
                         backgroundColor = RoostTheme.AccentColors,
                         contentColor = RoostTheme.TextPrimaryColors
                     ),
-                    modifier = GlanceModifier.height(34.dp).fillMaxWidth()
+                    modifier = GlanceModifier.height(32.dp).fillMaxWidth()
                 )
             }
         }
@@ -246,8 +236,8 @@ class RoostBreakdownWidget : GlanceAppWidget() {
             modifier = GlanceModifier
                 .fillMaxSize()
                 .background(RoostTheme.BackgroundColors)
-                .cornerRadius(22.dp)
-                .padding(16.dp),
+                .cornerRadius(16.dp)
+                .padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -255,19 +245,19 @@ class RoostBreakdownWidget : GlanceAppWidget() {
                 text = "ROOST BREAKDOWN",
                 style = TextStyle(
                     color = RoostTheme.TextPrimaryColors,
-                    fontSize = 14.sp,
+                    fontSize = 13.sp,
                     fontWeight = FontWeight.Bold
                 )
             )
-            Spacer(modifier = GlanceModifier.height(4.dp))
+            Spacer(modifier = GlanceModifier.height(2.dp))
             Text(
                 text = "Sign in to view today's breakdown",
                 style = TextStyle(
                     color = RoostTheme.TextSecondaryColors,
-                    fontSize = 12.sp
+                    fontSize = 11.sp
                 )
             )
-            Spacer(modifier = GlanceModifier.height(10.dp))
+            Spacer(modifier = GlanceModifier.height(8.dp))
             Button(
                 text = "OPEN ROOST",
                 onClick = actionStartActivity<MainActivity>(actionParametersOf(PARAM_ROUTE to "roost://app/analytics")),
@@ -275,7 +265,7 @@ class RoostBreakdownWidget : GlanceAppWidget() {
                     backgroundColor = RoostTheme.AccentColors,
                     contentColor = RoostTheme.TextPrimaryColors
                 ),
-                modifier = GlanceModifier.height(34.dp)
+                modifier = GlanceModifier.height(32.dp)
             )
         }
     }

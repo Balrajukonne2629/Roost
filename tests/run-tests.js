@@ -1364,6 +1364,37 @@ test("Native Widget files and XML metadata exist for Jetpack Glance", () => {
   assert.ok(fs.existsSync(path.join(xmlDir, "roost_breakdown_widget_info.xml")), "roost_breakdown_widget_info.xml must exist");
   assert.ok(fs.existsSync(path.join(xmlDir, "roost_today_widget_info.xml")), "roost_today_widget_info.xml must exist");
 });
+
+test("Widget session sync triggers automatically on startTimer, pauseTimer, resumeTimer, and stopTimer lifecycle events", () => {
+  const liveSessionsContent = fs.readFileSync(path.resolve("src/lib/live-sessions.tsx"), "utf-8");
+  assert.ok(liveSessionsContent.includes('roostWidgetBridge.syncSession("studying", cleanSub, sessionStart'), "startTimer must sync studying status to widget bridge");
+  assert.ok(liveSessionsContent.includes('roostWidgetBridge.syncSession("paused"'), "pauseTimer must sync paused status to widget bridge");
+  assert.ok(liveSessionsContent.includes('roostWidgetBridge.syncSession("online", "—", null, null, 0)'), "stopTimer must sync online idle status to widget bridge");
+  assert.ok(liveSessionsContent.includes("roostWidgetBridge.syncSession(\n      session.status || \"online\""), "Reactive session listener must sync active changes to widget bridge");
+});
+
+test("Widget action buttons execute local preference mutations and do NOT make direct unauthenticated HTTP calls", () => {
+  const storeContent = fs.readFileSync(path.resolve("android/app/src/main/java/com/roost/academic/widget/RoostWidgetStore.kt"), "utf-8");
+  assert.ok(!storeContent.includes("RoostWidgetHttpSync.syncSessionChange"), "Widget store direct actions must not call RoostWidgetHttpSync");
+  assert.ok(!storeContent.includes("RoostWidgetHttpSync.logCompletedSession"), "Widget store stop action must not perform unauthenticated HTTP write");
+  assert.ok(storeContent.includes("refreshAllWidgets(context)"), "Widget store direct actions must refresh widgets locally");
+
+  const httpSyncContent = fs.readFileSync(path.resolve("android/app/src/main/java/com/roost/academic/widget/RoostWidgetHttpSync.kt"), "utf-8");
+  assert.ok(httpSyncContent.includes("Deprecated / Removed: Direct unauthenticated HTTP widget writes are disabled"), "RoostWidgetHttpSync must be disabled");
+});
+
+test("Glance widget responsive size modes and modern DESIGN.md tokens are valid", () => {
+  const themeContent = fs.readFileSync(path.resolve("android/app/src/main/java/com/roost/academic/widget/RoostTheme.kt"), "utf-8");
+  assert.ok(themeContent.includes("DarkBackground = Color(0xFF020617)"), "Theme must define Slate 950 background");
+  assert.ok(themeContent.includes("DarkCard = Color(0xFF0F172A)"), "Theme must define Slate 900 card");
+  assert.ok(themeContent.includes("DarkStudying = Color(0xFF10B981)"), "Theme must define Emerald 500 studying color");
+  assert.ok(themeContent.includes("DarkPaused = Color(0xFFF59E0B)"), "Theme must define Amber 500 paused color");
+
+  const focusWidgetContent = fs.readFileSync(path.resolve("android/app/src/main/java/com/roost/academic/widget/RoostFocusWidget.kt"), "utf-8");
+  assert.ok(focusWidgetContent.includes("SizeMode.Responsive"), "Focus widget must configure SizeMode.Responsive");
+  assert.ok(focusWidgetContent.includes("cornerRadius(16.dp)"), "Focus widget must use 16.dp corner radius");
+  assert.ok(focusWidgetContent.includes("Today's Focus"), "Focus widget must render clean idle state");
+});
 // -------------------------------------------------------------------
 // 16. PRODUCTION RELIABILITY: Todo, Dashboard & Widget Audit
 // -------------------------------------------------------------------

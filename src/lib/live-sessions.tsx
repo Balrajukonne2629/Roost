@@ -434,32 +434,39 @@ export function LiveSessionsProvider({ children }: { children: ReactNode }) {
       notes: newNotes?.trim() || null,
     });
     void timerNotificationService.startSession(cleanSub, 0);
+    void roostWidgetBridge.syncSession("studying", cleanSub, sessionStart, null, 0);
   }, [updateMine, user?.id]);
 
   const pauseTimer = useCallback(async () => {
     const current = session?.status;
     if (current !== "studying" && current !== "coding" && current !== "reading") return;
     const id = meIdRef.current || user?.id;
+    let currentBreak = 0;
     if (id && session?.session_start && typeof window !== "undefined") {
       try {
         const stored = parseInt(localStorage.getItem(`roost_pause_count_${id}_${session.session_start}`) || "0", 10) || 0;
         localStorage.setItem(`roost_pause_count_${id}_${session.session_start}`, String(stored + 1));
+        currentBreak = parseInt(localStorage.getItem(`roost_break_sec_${id}`) || "0", 10) || 0;
       } catch {}
     }
+    const breakTime = new Date().toISOString();
     await updateMine({
       status: "paused",
-      break_start: new Date().toISOString(),
+      break_start: breakTime,
     });
     void timerNotificationService.updateSession("paused", session?.subject || "Study Session", 0);
+    void roostWidgetBridge.syncSession("paused", session?.subject || "Study Session", session?.session_start, breakTime, currentBreak);
   }, [session, updateMine, user?.id]);
 
   const resumeTimer = useCallback(async () => {
     const id = meIdRef.current || user?.id;
+    let newAccum = 0;
     if (session?.break_start && id && typeof window !== "undefined") {
       const elapsedBreakSec = Math.floor((Date.now() - new Date(session.break_start).getTime()) / 1000);
       try {
         const currentBreak = parseInt(localStorage.getItem(`roost_break_sec_${id}`) || "0", 10) || 0;
-        localStorage.setItem(`roost_break_sec_${id}`, String(currentBreak + Math.max(0, elapsedBreakSec)));
+        newAccum = currentBreak + Math.max(0, elapsedBreakSec);
+        localStorage.setItem(`roost_break_sec_${id}`, String(newAccum));
       } catch {}
     }
     await updateMine({
@@ -467,6 +474,7 @@ export function LiveSessionsProvider({ children }: { children: ReactNode }) {
       break_start: null,
     });
     void timerNotificationService.updateSession("running", session?.subject || "Study Session", 0);
+    void roostWidgetBridge.syncSession("studying", session?.subject || "Study Session", session?.session_start, null, newAccum);
   }, [session, updateMine, user?.id]);
 
   const isStoppingTimerRef = useRef(false);
@@ -559,14 +567,34 @@ export function LiveSessionsProvider({ children }: { children: ReactNode }) {
             }
           } catch {}
         }
+        void roostWidgetBridge.syncSession("online", "—", null, null, 0);
       } else {
         await updateMine({ status: "online", subject: "—", session_start: null, break_start: null });
         await timerNotificationService.dismiss();
+        void roostWidgetBridge.syncSession("online", "—", null, null, 0);
       }
     } finally {
       isStoppingTimerRef.current = false;
     }
   }, [me?.today_hours, session, updateMine, logStudySession, user?.id]);
+
+  // Reactive native widget bridge synchronization
+  useEffect(() => {
+    if (!session || !user?.id) return;
+    let accum = 0;
+    if (typeof window !== "undefined") {
+      try {
+        accum = parseInt(localStorage.getItem(`roost_break_sec_${user.id}`) || "0", 10) || 0;
+      } catch {}
+    }
+    void roostWidgetBridge.syncSession(
+      session.status || "online",
+      session.subject || "—",
+      session.session_start,
+      session.break_start,
+      accum
+    );
+  }, [session, user?.id]);
 
   // Global notification action listeners (works across all routes & background)
   useEffect(() => {

@@ -270,8 +270,6 @@ object RoostWidgetStore {
             accumulatedBreakSec = 0L
         )
         refreshAllWidgets(context)
-        // Background sync to Supabase
-        RoostWidgetHttpSync.syncSessionChange(context, "studying", cleanSubject, nowIso(), null)
     }
 
     fun pauseSessionDirect(context: Context) {
@@ -290,7 +288,6 @@ object RoostWidgetStore {
             accumulatedBreakSec = accum
         )
         refreshAllWidgets(context)
-        RoostWidgetHttpSync.syncSessionChange(context, "paused", subject, start, breakTime)
     }
 
     fun resumeSessionDirect(context: Context) {
@@ -317,7 +314,6 @@ object RoostWidgetStore {
             accumulatedBreakSec = newAccum
         )
         refreshAllWidgets(context)
-        RoostWidgetHttpSync.syncSessionChange(context, "studying", subject, start, null)
     }
 
     fun stopSessionDirect(context: Context) {
@@ -386,18 +382,6 @@ object RoostWidgetStore {
         )
 
         refreshAllWidgets(context)
-
-        // Log session to Supabase
-        if (!startIso.isNullOrBlank() && finalFocusSec > 0L) {
-            RoostWidgetHttpSync.logCompletedSession(
-                context = context,
-                subject = subject,
-                startedAt = startIso,
-                endedAt = nowIso(),
-                focusSeconds = finalFocusSec,
-                breakSeconds = totalBreakSec
-            )
-        }
     }
 
     fun refreshAllWidgets(context: Context) {
