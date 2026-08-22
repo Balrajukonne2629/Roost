@@ -366,6 +366,7 @@ export type Database = {
           interests: string[]
           semester: string
           skills: string[]
+          timezone: string | null
           updated_at: string
           weekly_goal_hours: number
         }
@@ -380,6 +381,7 @@ export type Database = {
           interests?: string[]
           semester?: string
           skills?: string[]
+          timezone?: string | null
           updated_at?: string
           weekly_goal_hours?: number
         }
@@ -394,6 +396,7 @@ export type Database = {
           interests?: string[]
           semester?: string
           skills?: string[]
+          timezone?: string | null
           updated_at?: string
           weekly_goal_hours?: number
         }
@@ -423,15 +426,71 @@ export type Database = {
         }
         Relationships: []
       }
+      study_goals: {
+        Row: {
+          id: string
+          user_id: string
+          goal_type: string
+          name: string
+          target_hours: number
+          activity_name: string | null
+          activity_id: string | null
+          starts_at: string
+          ends_at: string | null
+          status: string
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          user_id: string
+          goal_type: string
+          name: string
+          target_hours: number
+          activity_name?: string | null
+          activity_id?: string | null
+          starts_at?: string
+          ends_at?: string | null
+          status?: string
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          user_id?: string
+          goal_type?: string
+          name?: string
+          target_hours?: number
+          activity_name?: string | null
+          activity_id?: string | null
+          starts_at?: string
+          ends_at?: string | null
+          status?: string
+          created_at?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "study_goals_activity_id_fkey"
+            columns: ["activity_id"]
+            isOneToOne: false
+            referencedRelation: "study_activities"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       study_sessions: {
         Row: {
           activity_id: string | null
           break_seconds: number
+          checkpoint_seconds: number | null
           created_at: string
           ended_at: string | null
           focus_seconds: number
           id: string
           notes: string | null
+          pause_count: number | null
+          session_outcome: string | null
           started_at: string
           subject: string
           user_id: string
@@ -439,11 +498,14 @@ export type Database = {
         Insert: {
           activity_id?: string | null
           break_seconds?: number
+          checkpoint_seconds?: number | null
           created_at?: string
           ended_at?: string | null
           focus_seconds?: number
           id?: string
           notes?: string | null
+          pause_count?: number | null
+          session_outcome?: string | null
           started_at: string
           subject: string
           user_id: string
@@ -451,11 +513,14 @@ export type Database = {
         Update: {
           activity_id?: string | null
           break_seconds?: number
+          checkpoint_seconds?: number | null
           created_at?: string
           ended_at?: string | null
           focus_seconds?: number
           id?: string
           notes?: string | null
+          pause_count?: number | null
+          session_outcome?: string | null
           started_at?: string
           subject?: string
           user_id?: string
@@ -464,9 +529,11 @@ export type Database = {
       }
       todos: {
         Row: {
+          activity_id: string | null
           assignees: string[]
           attachments: Json
           comments: Json
+          completed_at: string | null
           created_at: string
           creator_id: string
           due_date: string | null
@@ -482,9 +549,11 @@ export type Database = {
           updated_at: string
         }
         Insert: {
+          activity_id?: string | null
           assignees?: string[]
           attachments?: Json
           comments?: Json
+          completed_at?: string | null
           created_at?: string
           creator_id: string
           due_date?: string | null
@@ -500,9 +569,11 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          activity_id?: string | null
           assignees?: string[]
           attachments?: Json
           comments?: Json
+          completed_at?: string | null
           created_at?: string
           creator_id?: string
           due_date?: string | null
@@ -517,7 +588,15 @@ export type Database = {
           title?: string
           updated_at?: string
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "todos_activity_id_fkey"
+            columns: ["activity_id"]
+            isOneToOne: false
+            referencedRelation: "study_activities"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       vault_items: {
         Row: {

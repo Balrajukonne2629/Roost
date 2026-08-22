@@ -13,6 +13,7 @@ export interface Profile {
   avatar_url: string | null;
   daily_goal_hours: number;
   weekly_goal_hours: number;
+  timezone: string | null;
 }
 
 interface AuthCtx {
@@ -52,8 +53,35 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const loadProfile = useCallback(async (userId: string) => {
     const { data } = await supabase.from("profiles").select("*").eq("id", userId).maybeSingle();
-    if (data) setProfile(data as unknown as Profile);
-    else setProfile(null);
+    if (data) {
+      const p = data as unknown as Profile;
+      setProfile(p);
+      // v4.1: auto-detect and persist IANA timezone once when authenticated profile has no timezone
+      if (!p.timezone) {
+        const sessionFlag = `roost_tz_persisted_${userId}`;
+        if (typeof window !== "undefined" && !sessionStorage.getItem(sessionFlag)) {
+          sessionStorage.setItem(sessionFlag, "1");
+          try {
+            const detected = Intl.DateTimeFormat().resolvedOptions().timeZone;
+            if (detected) {
+              supabase
+                .from("profiles")
+                .update({ timezone: detected })
+                .eq("id", userId)
+                .then(({ error }) => {
+                  if (!error) {
+                    setProfile((prev) => (prev ? { ...prev, timezone: detected } : prev));
+                  }
+                });
+            }
+          } catch {
+            // Ignore in non-standard environments
+          }
+        }
+      }
+    } else {
+      setProfile(null);
+    }
   }, []);
 
   useEffect(() => {

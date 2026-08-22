@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import { studySessionsRepository } from "@/lib/repositories/study-sessions.repository";
 import { useAuth } from "@/lib/auth";
 import { useLiveSessions } from "@/lib/live-sessions";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -61,7 +62,8 @@ function AnalyticsPage() {
 
   useEffect(() => {
     let cancelled = false;
-    (async () => {
+
+    const fetchRows = async () => {
       const since = new Date(Date.now() - 90 * 24 * 3600 * 1000).toISOString();
       const { data } = await supabase
         .from("study_sessions")
@@ -69,20 +71,29 @@ function AnalyticsPage() {
         .gte("started_at", since)
         .order("started_at", { ascending: false });
       if (!cancelled && data) setRows(data as Row[]);
-    })();
+    };
+
+    // Initial fetch
+    fetchRows();
+
+    // 1. Local repository mutation subscription (immediate freshness for local session completion)
+    const unsubscribeRepo = studySessionsRepository.subscribe(() => {
+      fetchRows();
+    });
+
+    // 2. Supabase Realtime channel for remote team member sessions
     const ch = supabase
       .channel("study_sessions_analytics_rt")
       .on("postgres_changes", { event: "*", schema: "public", table: "study_sessions" }, () => {
-        const since = new Date(Date.now() - 90 * 24 * 3600 * 1000).toISOString();
-        supabase
-          .from("study_sessions")
-          .select("id,user_id,subject,started_at,ended_at,focus_seconds,break_seconds")
-          .gte("started_at", since)
-          .order("started_at", { ascending: false })
-          .then(({ data }) => { if (data) setRows(data as Row[]); });
+        fetchRows();
       })
       .subscribe();
-    return () => { cancelled = true; supabase.removeChannel(ch); };
+
+    return () => {
+      cancelled = true;
+      unsubscribeRepo();
+      supabase.removeChannel(ch);
+    };
   }, []);
 
   const dailyGoalHours = Math.max(

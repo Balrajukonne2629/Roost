@@ -1,7 +1,11 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
-import { useTeamPresence, teamPresenceService } from "@/lib/services/team-presence.service";
-import type { MemberPresence, PresenceStatus } from "@/lib/repositories/presence.repository";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { useEffect, useMemo, useState } from "react";
+import { useLiveSessions, statusMeta, formatDuration, type Member, type LiveStatus } from "@/lib/live-sessions";
+import { useAuth } from "@/lib/auth";
+import { useTodos } from "@/lib/todos";
+import { useProjects } from "@/lib/projects";
+import { networkStatusService } from "@/lib/offline/use-network-status";
+import { getMemberSessionMs, getMemberCurrentTodayHours, formatHumanHours } from "@/lib/analytics-engine";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,21 +13,42 @@ import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Users, Search, WifiOff, Clock, Activity, BookOpen, Radio,
-  Timer, Sparkles, CheckCircle2, UserCheck
+  Timer, Flame, MessagesSquare, Play, CheckCircle2,
+  FolderKanban, ArrowRight, Sparkles, Coffee, Pause
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { toast } from "sonner";
 
 export const Route = createFileRoute("/team")({
   head: () => ({
     meta: [
-      { title: "Team Presence · Roost" },
-      { name: "description", content: "Realtime presence tracking of team members, study sessions, and live activity." },
+      { title: "Team Work Preview · Roost" },
+      { name: "description", content: "Realtime collaboration preview, active tasks, study timers, and team presence." },
     ],
   }),
-  component: TeamPresencePage,
+  component: TeamWorkPreviewPage,
 });
 
-function formatLastSeen(iso: string): string {
+function useTick(intervalMs = 1000) {
+  const [, setT] = useState(0);
+  useEffect(() => {
+    const i = setInterval(() => setT((n) => n + 1), intervalMs);
+    return () => clearInterval(i);
+  }, [intervalMs]);
+}
+
+type FilterTab = "all" | "in_focus" | "online" | "on_break" | "offline";
+
+function isFocusStatus(status: LiveStatus): boolean {
+  return status === "studying" || status === "coding" || status === "reading";
+}
+
+function isBreakStatus(status: LiveStatus): boolean {
+  return status === "break" || status === "paused";
+}
+
+function formatLastSeen(iso?: string | null): string {
+  if (!iso) return "Recently";
   try {
     const d = new Date(iso);
     const now = new Date();
@@ -34,207 +59,512 @@ function formatLastSeen(iso: string): string {
     if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
     return d.toLocaleDateString([], { month: "short", day: "numeric" });
   } catch {
-    return iso;
+    return "Recently";
   }
 }
 
-const DEFAULT_DEMO_MEMBERS: MemberPresence[] = [
-  {
-    user_id: "usr-1",
-    user_name: "Konne Balraju",
-    status: "studying",
-    last_seen: new Date().toISOString(),
-    current_activity: "Deep Work Session",
-    current_subject: "Advanced Data Structures & Algorithms",
-    study_session_started_at: new Date(Date.now() - 25 * 60000).toISOString(),
-  },
-  {
-    user_id: "usr-2",
-    user_name: "Sarah Chen",
-    status: "online",
-    last_seen: new Date(Date.now() - 2 * 60000).toISOString(),
-    current_activity: "Reviewing Knowledge Vault Notes",
-    current_subject: "React & TypeScript",
-  },
-  {
-    user_id: "usr-3",
-    user_name: "Alex Rivera",
-    status: "studying",
-    last_seen: new Date(Date.now() - 5 * 60000).toISOString(),
-    current_activity: "Focus Study Timer",
-    current_subject: "Machine Learning Concepts",
-    study_session_started_at: new Date(Date.now() - 40 * 60000).toISOString(),
-  },
-  {
-    user_id: "usr-4",
-    user_name: "Priya Sharma",
-    status: "offline",
-    last_seen: new Date(Date.now() - 3 * 3600000).toISOString(),
-    current_activity: "Offline",
-  },
-];
+export function TeamWorkPreviewPage() {
+  useTick(1000);
+  const { members, me, ready, teamStreak, startTimer } = useLiveSessions();
+  const { user } = useAuth();
+  const { todos, group: groupTodos } = useTodos();
+  const { projects } = useProjects();
+  const navigate = useNavigate();
 
-function TeamPresencePage() {
-  const { members: liveMembers, isOnline } = useTeamPresence(DEFAULT_DEMO_MEMBERS[0]);
   const [q, setQ] = useState("");
-  const [filterTab, setFilterTab] = useState<"all" | "online" | "studying" | "offline">("all");
+  const [filterTab, setFilterTab] = useState<FilterTab>("all");
+  const [isOnline, setIsOnline] = useState(() => networkStatusService.isOnline);
 
-  // Fallback to demo members if initial live presence list is empty
-  const displayMembers = useMemo(() => {
-    return liveMembers.length > 0 ? liveMembers : DEFAULT_DEMO_MEMBERS;
-  }, [liveMembers]);
+  useEffect(() => {
+    const unsub = networkStatusService.subscribe(() => {
+      setIsOnline(networkStatusService.isOnline);
+    });
+    return unsub;
+  }, []);
 
-  // Sort & Filter Members
-  const filteredAndSortedMembers = useMemo(() => {
-    return displayMembers
+  const now = Date.now();
+  const myUserId = user?.id || "";
+
+  // Aggregate member work view models with authoritative tasks & projects
+  const memberViewModels = useMemo(() => {
+    return members.map((m) => {
+      const isMe = m.user_id === myUserId;
+      const sessionMs = getMemberSessionMs(m, now, myUserId);
+      const todayHours = getMemberCurrentTodayHours(m, now, myUserId);
+
+      // Legitimate task visibility: group tasks assigned to or created by member (+ personal tasks if viewing own card)
+      const memberActiveTasks = isMe
+        ? todos.filter((t) => t.status !== "done")
+        : groupTodos.filter(
+            (t) =>
+              t.status !== "done" &&
+              (t.assignees?.includes(m.user_id) || t.creator_id === m.user_id)
+          );
+
+      const memberCompletedTasksCount = isMe
+        ? todos.filter((t) => t.status === "done").length
+        : groupTodos.filter(
+            (t) =>
+              t.status === "done" &&
+              (t.assignees?.includes(m.user_id) || t.creator_id === m.user_id)
+          ).length;
+
+      // Legitimate project visibility: shared projects where member is collaborator
+      const memberProjects = projects.filter(
+        (p) => p.created_by === m.user_id || p.members?.includes(m.user_id)
+      );
+
+      return {
+        ...m,
+        isMe,
+        sessionMs,
+        todayHours,
+        activeTasks: memberActiveTasks,
+        completedTasksCount: memberCompletedTasksCount,
+        projects: memberProjects,
+      };
+    });
+  }, [members, myUserId, now, todos, groupTodos, projects]);
+
+  // Filter & Search
+  const filteredMembers = useMemo(() => {
+    return memberViewModels
       .filter((m) => {
+        if (filterTab === "in_focus" && !isFocusStatus(m.status)) return false;
         if (filterTab === "online" && m.status !== "online") return false;
-        if (filterTab === "studying" && m.status !== "studying") return false;
+        if (filterTab === "on_break" && !isBreakStatus(m.status)) return false;
         if (filterTab === "offline" && m.status !== "offline") return false;
 
-        if (q && !m.user_name.toLowerCase().includes(q.toLowerCase())) {
-          return false;
+        if (q.trim()) {
+          const query = q.toLowerCase();
+          const matchName = m.name.toLowerCase().includes(query);
+          const matchDept = (m.department || "").toLowerCase().includes(query);
+          const matchSubject = (m.subject || "").toLowerCase().includes(query);
+          const matchTask = m.activeTasks.some((t) => t.title.toLowerCase().includes(query));
+          const matchProject = m.projects.some((p) => p.title.toLowerCase().includes(query));
+          return matchName || matchDept || matchSubject || matchTask || matchProject;
         }
+
         return true;
       })
       .sort((a, b) => {
-        // Priority 1: Studying / Online first
-        const statusWeight: Record<PresenceStatus, number> = {
-          studying: 3,
-          online: 2,
+        // Priority 1: Current user on top if present
+        if (a.isMe && !b.isMe) return -1;
+        if (!a.isMe && b.isMe) return 1;
+
+        // Priority 2: In focus > On break > Online > Offline
+        const statusWeight: Record<LiveStatus, number> = {
+          studying: 5,
+          coding: 5,
+          reading: 5,
+          break: 4,
+          paused: 4,
+          online: 3,
           offline: 1,
         };
-        const weightDiff = (statusWeight[b.status] || 0) - (statusWeight[a.status] || 0);
-        if (weightDiff !== 0) return weightDiff;
+        const diff = (statusWeight[b.status] || 0) - (statusWeight[a.status] || 0);
+        if (diff !== 0) return diff;
 
-        // Priority 2: Recently active
-        return new Date(b.last_seen).getTime() - new Date(a.last_seen).getTime();
+        // Priority 3: Alphabetical by name
+        return a.name.localeCompare(b.name);
       });
-  }, [displayMembers, filterTab, q]);
+  }, [memberViewModels, filterTab, q]);
 
-  // Metrics
-  const totalCount = displayMembers.length;
-  const onlineCount = displayMembers.filter((m) => m.status === "online").length;
-  const studyingCount = displayMembers.filter((m) => m.status === "studying").length;
-  const offlineCount = displayMembers.filter((m) => m.status === "offline").length;
+  // Workspace-wide Metrics
+  const totalCount = members.length;
+  const inFocusCount = members.filter((m) => isFocusStatus(m.status)).length;
+  const onlineCount = members.filter((m) => m.status === "online").length;
+  const onBreakCount = members.filter((m) => isBreakStatus(m.status)).length;
+  const offlineCount = members.filter((m) => m.status === "offline").length;
+
+  const totalWorkspaceTodayHours = useMemo(() => {
+    return memberViewModels.reduce((acc, m) => acc + m.todayHours, 0);
+  }, [memberViewModels]);
+
+  // Action: Focus Together with teammate
+  const handleFocusTogether = async (member: Member) => {
+    if (!member.subject || member.subject === "—") {
+      navigate({ to: "/timer" });
+      return;
+    }
+    try {
+      await startTimer(member.subject);
+      toast.success(`Started focus session with ${member.name} on "${member.subject}"`);
+      navigate({ to: "/timer" });
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to start focus session");
+    }
+  };
 
   return (
-    <div className="p-4 lg:p-6 max-w-[1400px] mx-auto space-y-5">
-      {/* Header */}
+    <div className="p-4 lg:p-6 max-w-[1400px] mx-auto space-y-6">
+      {/* Header & Connectivity Status */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
-          <div className="text-[11px] uppercase tracking-wider text-muted-foreground">Team & Workspace</div>
-          <h1 className="text-lg font-semibold tracking-tight mt-0.5">Team Presence</h1>
+          <div className="text-[11px] uppercase tracking-wider text-muted-foreground font-semibold">
+            Collaborative Operating System
+          </div>
+          <h1 className="text-xl font-bold tracking-tight text-foreground mt-0.5 flex items-center gap-2">
+            Team Work Preview
+            {teamStreak > 0 && (
+              <span className="inline-flex items-center gap-1 text-[12px] font-semibold text-amber-500 bg-amber-500/10 px-2 py-0.5 rounded-full border border-amber-500/20">
+                <Flame className="w-3.5 h-3.5 fill-amber-500 text-amber-500" />
+                {teamStreak}d team streak
+              </span>
+            )}
+          </h1>
         </div>
 
         {!isOnline ? (
-          <Badge variant="secondary" className="gap-1.5 text-[11px] bg-amber-500/10 text-amber-600 border-amber-500/20 font-medium self-start sm:self-auto">
-            <WifiOff className="w-3.5 h-3.5" /> Offline - showing last known presence
+          <Badge
+            variant="secondary"
+            className="gap-1.5 text-[11px] bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20 font-medium self-start sm:self-auto py-1 px-2.5"
+          >
+            <WifiOff className="w-3.5 h-3.5" />
+            Offline Mode — Showing Cached Roster
           </Badge>
         ) : (
-          <Badge variant="secondary" className="gap-1.5 text-[11px] bg-emerald-500/10 text-emerald-600 border-emerald-500/20 font-medium self-start sm:self-auto">
-            <Radio className="w-3.5 h-3.5 animate-pulse text-emerald-500" /> Realtime Presence Connected
+          <Badge
+            variant="secondary"
+            className="gap-1.5 text-[11px] bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20 font-medium self-start sm:self-auto py-1 px-2.5"
+          >
+            <Radio className="w-3.5 h-3.5 text-emerald-500 animate-pulse" />
+            Realtime Workspace Connected
           </Badge>
         )}
       </div>
 
+      {/* Summary Metrics Bar */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div className="hive-card p-3.5 flex items-center justify-between">
+          <div>
+            <div className="text-[11px] text-muted-foreground font-medium">Workspace Members</div>
+            <div className="text-lg font-bold text-foreground mt-0.5">{totalCount}</div>
+          </div>
+          <Users className="w-5 h-5 text-muted-foreground/40" />
+        </div>
+
+        <div className="hive-card p-3.5 flex items-center justify-between border-primary/25 bg-primary/5">
+          <div>
+            <div className="text-[11px] text-primary font-medium">In Deep Focus</div>
+            <div className="text-lg font-bold text-primary mt-0.5">{inFocusCount}</div>
+          </div>
+          <Timer className="w-5 h-5 text-primary/60 animate-pulse" />
+        </div>
+
+        <div className="hive-card p-3.5 flex items-center justify-between">
+          <div>
+            <div className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">Online Available</div>
+            <div className="text-lg font-bold text-emerald-600 dark:text-emerald-400 mt-0.5">{onlineCount}</div>
+          </div>
+          <Activity className="w-5 h-5 text-emerald-500/40" />
+        </div>
+
+        <div className="hive-card p-3.5 flex items-center justify-between">
+          <div>
+            <div className="text-[11px] text-muted-foreground font-medium">Team Focus Today</div>
+            <div className="text-lg font-bold text-foreground mt-0.5">{formatHumanHours(totalWorkspaceTodayHours)}</div>
+          </div>
+          <Sparkles className="w-5 h-5 text-amber-500/40" />
+        </div>
+      </div>
+
       {/* Filter Tabs & Search Bar */}
-      <div className="flex flex-col md:flex-row gap-2">
+      <div className="flex flex-col md:flex-row gap-2.5">
         <div className="relative flex-1 min-w-0">
-          <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+          <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="Search workspace members by name..."
-            className="pl-8 h-8 text-[12.5px]"
+            placeholder="Search by name, subject, active task, or project..."
+            className="pl-9 h-9 text-[13px] bg-card border-border/70"
           />
         </div>
 
-        <Tabs value={filterTab} onValueChange={(v) => setFilterTab(v as any)}>
-          <TabsList className="h-8">
+        <Tabs value={filterTab} onValueChange={(v) => setFilterTab(v as FilterTab)}>
+          <TabsList className="h-9 bg-muted/60 p-1">
             <TabsTrigger value="all" className="text-[12px]">All ({totalCount})</TabsTrigger>
+            <TabsTrigger value="in_focus" className="text-[12px]">In Focus ({inFocusCount})</TabsTrigger>
             <TabsTrigger value="online" className="text-[12px]">Online ({onlineCount})</TabsTrigger>
-            <TabsTrigger value="studying" className="text-[12px]">Studying ({studyingCount})</TabsTrigger>
+            <TabsTrigger value="on_break" className="text-[12px]">On Break ({onBreakCount})</TabsTrigger>
             <TabsTrigger value="offline" className="text-[12px]">Offline ({offlineCount})</TabsTrigger>
           </TabsList>
         </Tabs>
       </div>
 
-      {/* Member Cards Grid */}
-      {filteredAndSortedMembers.length === 0 ? (
-        <div className="hive-card p-10 text-center text-[13px] text-muted-foreground">
-          <Users className="w-6 h-6 mx-auto mb-2 opacity-40" />
-          No team members match your search or selected filter.
+      {/* Loading Skeleton */}
+      {!ready ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {[1, 2, 3].map((i) => (
+            <div key={i} className="hive-card p-5 space-y-4 animate-pulse">
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-full bg-muted" />
+                <div className="space-y-1.5 flex-1">
+                  <div className="h-4 w-32 bg-muted rounded" />
+                  <div className="h-3 w-20 bg-muted rounded" />
+                </div>
+              </div>
+              <div className="h-16 bg-muted/60 rounded-lg" />
+              <div className="h-12 bg-muted/40 rounded-lg" />
+            </div>
+          ))}
+        </div>
+      ) : filteredMembers.length === 0 ? (
+        /* Empty / No Results State */
+        <div className="hive-card p-12 text-center space-y-3">
+          <Users className="w-8 h-8 mx-auto text-muted-foreground/40" />
+          <div className="text-[14px] font-semibold text-foreground">
+            {q ? "No team members matched your search" : "No collaborators found in this filter"}
+          </div>
+          <p className="text-[12px] text-muted-foreground max-w-md mx-auto">
+            {q
+              ? "Try adjusting your search query or switching the status filter tab above."
+              : "Roost is designed for 2–5 student study groups. As classmates sign in and join your workspace, their live focus state and tasks will appear here automatically."}
+          </p>
+          {q && (
+            <Button variant="secondary" size="sm" onClick={() => { setQ(""); setFilterTab("all"); }}>
+              Clear Search
+            </Button>
+          )}
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-          {filteredAndSortedMembers.map((member) => {
-            const initials = member.user_name ? member.user_name.slice(0, 2).toUpperCase() : "M";
+        /* Team Member Cards Grid */
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {filteredMembers.map((member) => {
+            const meta = statusMeta[member.status] || statusMeta.offline;
+            const inFocus = isFocusStatus(member.status);
+            const onBreak = isBreakStatus(member.status);
 
             return (
-              <div key={member.user_id} className="hive-card p-4 space-y-3 relative overflow-hidden">
-                <div className="flex items-start gap-3">
-                  {/* Avatar & Status Dot */}
-                  <div className="relative shrink-0">
-                    <Avatar className="w-10 h-10 border border-border">
-                      {member.user_avatar && <AvatarImage src={member.user_avatar} alt={member.user_name} />}
-                      <AvatarFallback className="text-[11px] font-semibold bg-muted text-muted-foreground">
-                        {initials}
-                      </AvatarFallback>
-                    </Avatar>
+              <div
+                key={member.user_id}
+                className={cn(
+                  "hive-card p-4 sm:p-5 flex flex-col justify-between space-y-4 transition-all relative overflow-hidden",
+                  inFocus && "border-primary/30 ring-1 ring-primary/10 shadow-sm",
+                  member.isMe && "bg-card/90"
+                )}
+              >
+                {/* Header: Avatar, Name, Status Pill */}
+                <div className="space-y-3">
+                  <div className="flex items-start justify-between gap-2.5">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="relative shrink-0">
+                        <Avatar className="w-11 h-11 border border-border/80">
+                          {member.avatar_url && <AvatarImage src={member.avatar_url} alt={member.name} />}
+                          <AvatarFallback
+                            className="text-[12px] font-bold text-white"
+                            style={{ backgroundColor: member.color || "#2997FF" }}
+                          >
+                            {member.initials}
+                          </AvatarFallback>
+                        </Avatar>
+                        <span
+                          className={cn(
+                            "absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full border-2 border-background",
+                            inFocus && "bg-blue-500 ring-2 ring-blue-500/30 animate-pulse",
+                            onBreak && "bg-amber-500",
+                            member.status === "online" && "bg-emerald-500",
+                            member.status === "offline" && "bg-slate-400 dark:bg-slate-600"
+                          )}
+                        />
+                      </div>
 
-                    <span
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <h3 className="text-[14px] font-semibold text-foreground truncate">
+                            {member.name}
+                          </h3>
+                          {member.isMe && (
+                            <span className="text-[10px] uppercase font-bold px-1.5 py-0.2 rounded bg-primary/15 text-primary border border-primary/25">
+                              You
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11.5px] text-muted-foreground truncate mt-0.5">
+                          {member.department || "Academic Workspace Member"}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Status Badge */}
+                    <Badge
+                      variant="secondary"
                       className={cn(
-                        "absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-background",
-                        member.status === "online" && "bg-emerald-500",
-                        member.status === "studying" && "bg-blue-500 animate-pulse",
-                        member.status === "offline" && "bg-slate-400 dark:bg-slate-600"
+                        "shrink-0 text-[10.5px] font-medium gap-1 py-0.5 px-2",
+                        inFocus && "bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20",
+                        onBreak && "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20",
+                        member.status === "online" && "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20",
+                        member.status === "offline" && "bg-muted text-muted-foreground border-border"
                       )}
-                    />
+                    >
+                      {inFocus && <Timer className="w-3 h-3 animate-spin text-blue-500" />}
+                      {onBreak && <Coffee className="w-3 h-3 text-amber-500" />}
+                      {member.status === "online" && <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />}
+                      {member.status === "offline" && <span className="w-1.5 h-1.5 rounded-full bg-slate-400" />}
+                      {meta.label}
+                    </Badge>
                   </div>
 
-                  {/* Member Name & Status */}
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-1">
-                      <h3 className="text-[13.5px] font-semibold text-foreground truncate">
-                        {member.user_name}
-                      </h3>
-
-                      {member.status === "studying" ? (
-                        <Badge variant="secondary" className="gap-1 text-[9.5px] px-1.5 py-0 bg-blue-500/10 text-blue-600 border-blue-500/20 font-medium">
-                          <Timer className="w-2.5 h-2.5 animate-spin" /> Studying
-                        </Badge>
-                      ) : member.status === "online" ? (
-                        <Badge variant="secondary" className="gap-1 text-[9.5px] px-1.5 py-0 bg-emerald-500/10 text-emerald-600 border-emerald-500/20 font-medium">
-                          <UserCheck className="w-2.5 h-2.5" /> Online
-                        </Badge>
-                      ) : (
-                        <Badge variant="outline" className="text-[9.5px] px-1.5 py-0 text-muted-foreground font-normal">
-                          Offline
-                        </Badge>
-                      )}
+                  {/* Live Study Session Card */}
+                  {inFocus ? (
+                    <div className="rounded-lg p-3 bg-blue-500/5 border border-blue-500/20 space-y-2">
+                      <div className="flex items-center justify-between text-[11.5px]">
+                        <span className="text-blue-600 dark:text-blue-400 font-semibold flex items-center gap-1.5">
+                          <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                          <span className="truncate">{member.subject || "Active Study Session"}</span>
+                        </span>
+                        <span className="font-mono font-bold text-blue-600 dark:text-blue-400 tabular-nums">
+                          {formatDuration(member.sessionMs)}
+                        </span>
+                      </div>
                     </div>
-
-                    <div className="text-[11px] text-muted-foreground mt-0.5 flex items-center gap-1">
-                      <Clock className="w-3 h-3" />
-                      <span>Last active: {formatLastSeen(member.last_seen)}</span>
+                  ) : onBreak ? (
+                    <div className="rounded-lg p-3 bg-amber-500/5 border border-amber-500/20 space-y-1 text-[11.5px]">
+                      <div className="flex items-center justify-between text-amber-600 dark:text-amber-400 font-medium">
+                        <span className="flex items-center gap-1.5">
+                          <Pause className="w-3.5 h-3.5 shrink-0" />
+                          <span>Taking a quick break ({member.subject || "Paused"})</span>
+                        </span>
+                        <span className="font-mono font-semibold tabular-nums">
+                          {formatDuration(member.sessionMs)}
+                        </span>
+                      </div>
                     </div>
-                  </div>
-                </div>
-
-                {/* Activity & Focus Subject details */}
-                <div className="space-y-1.5 pt-2 border-t border-border/50 text-[12px]">
-                  {member.current_subject && (
-                    <div className="flex items-center gap-1.5 text-blue-600 dark:text-blue-400 font-medium">
-                      <BookOpen className="w-3.5 h-3.5 shrink-0" />
-                      <span className="truncate">{member.current_subject}</span>
+                  ) : (
+                    <div className="text-[11.5px] text-muted-foreground flex items-center gap-1.5 py-1">
+                      <Clock className="w-3.5 h-3.5 shrink-0 opacity-70" />
+                      <span>Last active: {formatLastSeen(member.updated_at)}</span>
                     </div>
                   )}
 
-                  <div className="text-muted-foreground text-[11.5px] flex items-center gap-1.5">
-                    <Activity className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">{member.current_activity || "No active task"}</span>
+                  {/* Today's Focus & Streak Metrics */}
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    <div className="p-2 rounded-md bg-muted/40 border border-border/40">
+                      <div className="text-[10px] text-muted-foreground uppercase tracking-wider font-semibold">Today's Focus</div>
+                      <div className="text-[13px] font-bold text-foreground mt-0.5">
+                        {formatHumanHours(member.todayHours)}
+                      </div>
+                    </div>
+
+                    <div className="p-2 rounded-md bg-muted/40 border border-border/40">
+                      <div className="text-[10px] text-muted-foreground uppercase tracking-wider font-semibold">Study Streak</div>
+                      <div className="text-[13px] font-bold text-foreground mt-0.5 flex items-center gap-1">
+                        <Flame className="w-3.5 h-3.5 fill-amber-500 text-amber-500" />
+                        <span>{member.streak} {member.streak === 1 ? "day" : "days"}</span>
+                      </div>
+                    </div>
                   </div>
+
+                  {/* Active Work & Assigned Tasks Preview */}
+                  <div className="space-y-1.5 pt-2 border-t border-border/60">
+                    <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                      <span className="font-semibold uppercase tracking-wider text-[10px]">
+                        Active Tasks ({member.activeTasks.length})
+                      </span>
+                      {member.completedTasksCount > 0 && (
+                        <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-medium">
+                          {member.completedTasksCount} completed
+                        </span>
+                      )}
+                    </div>
+
+                    {member.activeTasks.length === 0 ? (
+                      <div className="text-[11.5px] text-muted-foreground/70 italic py-0.5">
+                        No pending tasks assigned
+                      </div>
+                    ) : (
+                      <div className="space-y-1 max-h-24 overflow-y-auto">
+                        {member.activeTasks.slice(0, 2).map((task) => (
+                          <div
+                            key={task.id}
+                            className="flex items-center gap-2 text-[12px] text-foreground bg-muted/30 px-2 py-1 rounded border border-border/30"
+                          >
+                            <span className="w-1.5 h-1.5 rounded-full bg-primary shrink-0" />
+                            <span className="truncate flex-1 font-medium">{task.title}</span>
+                            {task.priority === "high" && (
+                              <span className="text-[9px] font-bold text-destructive px-1 rounded bg-destructive/10">
+                                HIGH
+                              </span>
+                            )}
+                          </div>
+                        ))}
+                        {member.activeTasks.length > 2 && (
+                          <div className="text-[10.5px] text-primary font-medium pt-0.5">
+                            +{member.activeTasks.length - 2} more active {member.activeTasks.length - 2 === 1 ? "task" : "tasks"}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Collaborative Projects Tags */}
+                  {member.projects.length > 0 && (
+                    <div className="space-y-1 pt-1">
+                      <div className="text-[10px] uppercase tracking-wider text-muted-foreground font-semibold">
+                        Shared Projects
+                      </div>
+                      <div className="flex flex-wrap gap-1">
+                        {member.projects.slice(0, 2).map((proj) => (
+                          <span
+                            key={proj.id}
+                            className="inline-flex items-center gap-1 text-[10.5px] font-medium px-2 py-0.5 rounded-full bg-muted text-foreground border border-border/60"
+                          >
+                            <FolderKanban className="w-3 h-3 text-primary/70 shrink-0" />
+                            <span className="truncate max-w-[120px]">{proj.title}</span>
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Collaborative Action Buttons */}
+                <div className="pt-3 border-t border-border/60 flex items-center gap-2">
+                  {!member.isMe && inFocus && (
+                    <Button
+                      size="sm"
+                      variant="default"
+                      className="h-8 text-[12px] flex-1 gap-1.5 font-medium bg-primary text-primary-foreground hover:bg-primary/90"
+                      onClick={() => handleFocusTogether(member)}
+                    >
+                      <Play className="w-3 h-3 fill-current" />
+                      Focus Together
+                    </Button>
+                  )}
+
+                  {!member.isMe && !inFocus && (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      className="h-8 text-[12px] flex-1 gap-1.5 font-medium"
+                      onClick={() => navigate({ to: "/chat" })}
+                    >
+                      <MessagesSquare className="w-3.5 h-3.5" />
+                      Message
+                    </Button>
+                  )}
+
+                  {member.isMe && (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      className="h-8 text-[12px] flex-1 gap-1.5 font-medium"
+                      onClick={() => navigate({ to: "/timer" })}
+                    >
+                      <Timer className="w-3.5 h-3.5" />
+                      Open My Timer
+                    </Button>
+                  )}
+
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-8 text-[12px] px-2.5 text-muted-foreground hover:text-foreground"
+                    title="View Activity Feed"
+                    onClick={() => navigate({ to: "/activity" })}
+                  >
+                    <Activity className="w-3.5 h-3.5" />
+                  </Button>
                 </div>
               </div>
             );

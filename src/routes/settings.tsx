@@ -260,7 +260,7 @@ function SettingsPage() {
       </div>
 
       <div className="text-center pt-2 pb-4">
-        <span className="text-[11px] font-medium text-muted-foreground/75">Roost v3.0 · Study Checkpoints</span>
+        <span className="text-[11px] font-medium text-muted-foreground/75">Roost v4.2 · Study Checkpoints</span>
       </div>
     </div>
   );

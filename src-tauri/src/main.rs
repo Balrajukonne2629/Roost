@@ -103,6 +103,14 @@ fn request_desktop_notification_permission(app: AppHandle) -> Result<String, Str
     }
 }
 
+#[tauri::command]
+fn show_desktop_notification(app: AppHandle, title: String, body: String) -> Result<bool, String> {
+    match app.notification().builder().title(&title).body(&body).show() {
+        Ok(_) => Ok(true),
+        Err(err) => Err(format!("Failed to show notification: {:?}", err)),
+    }
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
@@ -113,7 +121,8 @@ fn main() {
             schedule_desktop_checkpoint,
             cancel_desktop_checkpoint,
             check_desktop_notification_permission,
-            request_desktop_notification_permission
+            request_desktop_notification_permission,
+            show_desktop_notification
         ])
         .run(tauri::generate_context!())
         .expect("error while running Roost desktop application");

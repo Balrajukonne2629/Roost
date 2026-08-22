@@ -68,6 +68,25 @@ export class DesktopNotificationsService {
   }
 
   /**
+   * Dispatches an immediate native Windows/macOS/Linux toast notification via Tauri.
+   */
+  public async showNotification(title: string, body: string): Promise<boolean> {
+    if (!this.isDesktop()) {
+      if (typeof window !== "undefined" && "Notification" in window && Notification.permission === "granted") {
+        try {
+          new Notification(title, { body });
+          return true;
+        } catch {
+          return false;
+        }
+      }
+      return false;
+    }
+    const res = await this.invokeTauri<boolean>("show_desktop_notification", { title, body });
+    return res ?? true;
+  }
+
+  /**
    * Schedules a native background desktop checkpoint notification at a target Date.
    * Runs inside the Rust OS process so it executes reliably when minimized.
    */

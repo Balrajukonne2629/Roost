@@ -401,7 +401,7 @@ function WeeklyFocusChart() {
   );
 }
 
-// ─── Study Goals Types & Local Storage ────────────────────────────────────────
+// ─── Study Goals Types ─────────────────────────────────────────────────────────
 
 export type GoalType = "weekly" | "monthly" | "activity";
 
@@ -414,38 +414,159 @@ export interface StudyGoal {
   createdAt: string;
 }
 
+// ─── DB row mapped to UI shape ────────────────────────────────────────────────
+
+function rowToGoal(row: { id: string; goal_type: string; name: string; target_hours: number; activity_name: string | null; created_at: string }): StudyGoal {
+  return {
+    id: row.id,
+    type: row.goal_type as GoalType,
+    name: row.name,
+    targetHours: Number(row.target_hours),
+    activityName: row.activity_name ?? undefined,
+    createdAt: row.created_at,
+  };
+}
+
+// ─── Legacy localStorage helpers (read-only — used only for one-time migration) ──
+
 const STORAGE_KEY = "roost_study_goals";
 
-const INITIAL_DEFAULT_GOALS: StudyGoal[] = [
-  { id: "goal-1", type: "weekly", name: "Weekly Focus Target", targetHours: 10, createdAt: new Date().toISOString() },
-  { id: "goal-2", type: "activity", name: "DSA Target", activityName: "DSA", targetHours: 5, createdAt: new Date().toISOString() },
-];
-
-function loadLocalGoals(): StudyGoal[] {
+function readLocalGoals(): StudyGoal[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(INITIAL_DEFAULT_GOALS));
-      return INITIAL_DEFAULT_GOALS;
-    }
-    return JSON.parse(raw);
+    return raw ? (JSON.parse(raw) as StudyGoal[]) : [];
   } catch {
-    return INITIAL_DEFAULT_GOALS;
+    return [];
   }
 }
 
-function saveLocalGoals(goals: StudyGoal[]) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(goals));
-  } catch {
-    // Ignore quota errors
-  }
+// ─── useStudyGoals hook ───────────────────────────────────────────────────────
+
+function useStudyGoals(userId: string | undefined) {
+  const [goals, setGoals] = useState<StudyGoal[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  // Load active goals from DB; run one-time migration from localStorage if needed.
+  useEffect(() => {
+    if (!userId) { setGoals([]); setLoading(false); return; }
+    let cancelled = false;
+    const migrationMarker = `roost_goals_migrated_v41_${userId}`;
+
+    (async () => {
+      const { data, error } = await supabase
+        .from("study_goals")
+        .select("id, goal_type, name, target_hours, activity_name, created_at")
+        .eq("user_id", userId)
+        .eq("status", "active")
+        .order("starts_at", { ascending: true });
+
+      if (cancelled) return;
+      if (error) { setLoading(false); return; }
+
+      const dbGoals = (data ?? []).map(rowToGoal);
+
+      // One-time migration: import localStorage goals if DB is empty and user migration not yet done.
+      if (dbGoals.length === 0 && !localStorage.getItem(migrationMarker)) {
+        const localGoals = readLocalGoals();
+        if (localGoals.length > 0) {
+          const inserts = localGoals.map((g) => ({
+            user_id: userId,
+            goal_type: g.type,
+            name: g.name,
+            target_hours: g.targetHours,
+            activity_name: g.activityName ?? null,
+            starts_at: g.createdAt,
+            status: "active" as const,
+          }));
+          const { data: migrated } = await supabase
+            .from("study_goals")
+            .insert(inserts)
+            .select("id, goal_type, name, target_hours, activity_name, created_at");
+          localStorage.setItem(migrationMarker, "1");
+          if (!cancelled) {
+            setGoals((migrated ?? []).map(rowToGoal));
+            setLoading(false);
+          }
+          return;
+        }
+        localStorage.setItem(migrationMarker, "1");
+      } else if (dbGoals.length > 0 && !localStorage.getItem(migrationMarker)) {
+        localStorage.setItem(migrationMarker, "1");
+      }
+
+      if (!cancelled) {
+        setGoals(dbGoals);
+        setLoading(false);
+      }
+    })();
+
+    return () => { cancelled = true; };
+  }, [userId]);
+
+  const createGoal = async (g: Omit<StudyGoal, "id" | "createdAt">): Promise<void> => {
+    if (!userId) return;
+    const { data, error } = await supabase
+      .from("study_goals")
+      .insert({
+        user_id: userId,
+        goal_type: g.type,
+        name: g.name,
+        target_hours: g.targetHours,
+        activity_name: g.activityName ?? null,
+        status: "active",
+      })
+      .select("id, goal_type, name, target_hours, activity_name, created_at")
+      .single();
+    if (error || !data) return;
+    setGoals((prev) => [...prev, rowToGoal(data)]);
+  };
+
+  // Edit = archive old record + insert new (preserves history).
+  const replaceGoal = async (oldId: string, g: Omit<StudyGoal, "id" | "createdAt">): Promise<void> => {
+    if (!userId) return;
+    const now = new Date().toISOString();
+    await supabase
+      .from("study_goals")
+      .update({ status: "archived", ends_at: now })
+      .eq("id", oldId)
+      .eq("user_id", userId);
+
+    const { data, error } = await supabase
+      .from("study_goals")
+      .insert({
+        user_id: userId,
+        goal_type: g.type,
+        name: g.name,
+        target_hours: g.targetHours,
+        activity_name: g.activityName ?? null,
+        status: "active",
+      })
+      .select("id, goal_type, name, target_hours, activity_name, created_at")
+      .single();
+    if (error || !data) return;
+    setGoals((prev) => [...prev.filter((x) => x.id !== oldId), rowToGoal(data)]);
+  };
+
+  // Delete = archive (no hard delete — preserves historical intent).
+  const archiveGoal = async (id: string): Promise<void> => {
+    if (!userId) return;
+    const now = new Date().toISOString();
+    await supabase
+      .from("study_goals")
+      .update({ status: "archived", ends_at: now })
+      .eq("id", id)
+      .eq("user_id", userId);
+    setGoals((prev) => prev.filter((x) => x.id !== id));
+  };
+
+  return { goals, loading: loading, createGoal, replaceGoal, archiveGoal };
 }
 
 // ─── Study Goals Card Component ───────────────────────────────────────────────
 
 function StudyGoalsCard({ analytics }: { analytics: StudyAnalytics }) {
-  const [goals, setGoals] = useState<StudyGoal[]>([]);
+  const { user } = useAuth();
+  const { goals, createGoal, replaceGoal, archiveGoal } = useStudyGoals(user?.id);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingGoal, setEditingGoal] = useState<StudyGoal | null>(null);
 
@@ -454,10 +575,6 @@ function StudyGoalsCard({ analytics }: { analytics: StudyAnalytics }) {
   const [formName, setFormName] = useState("");
   const [formTargetHours, setFormTargetHours] = useState("10");
   const [formActivityName, setFormActivityName] = useState("");
-
-  useEffect(() => {
-    setGoals(loadLocalGoals());
-  }, []);
 
   const openAddDialog = () => {
     setEditingGoal(null);
@@ -477,7 +594,7 @@ function StudyGoalsCard({ analytics }: { analytics: StudyAnalytics }) {
     setDialogOpen(true);
   };
 
-  const handleSave = () => {
+  const handleSave = async () => {
     const hours = parseFloat(formTargetHours);
     if (isNaN(hours) || hours <= 0) return;
 
@@ -488,40 +605,26 @@ function StudyGoalsCard({ analytics }: { analytics: StudyAnalytics }) {
       else finalName = `${formActivityName || "Activity"} Goal`;
     }
 
-    let updated: StudyGoal[];
+    const goalData = {
+      type: formType,
+      name: finalName,
+      targetHours: hours,
+      activityName: formType === "activity" ? formActivityName.trim() : undefined,
+    };
+
     if (editingGoal) {
-      updated = goals.map((g) =>
-        g.id === editingGoal.id
-          ? {
-              ...g,
-              type: formType,
-              name: finalName,
-              targetHours: hours,
-              activityName: formType === "activity" ? formActivityName.trim() : undefined,
-            }
-          : g
-      );
+      // Archive old record and insert new one — preserves history.
+      await replaceGoal(editingGoal.id, goalData);
     } else {
-      const newGoal: StudyGoal = {
-        id: `goal-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
-        type: formType,
-        name: finalName,
-        targetHours: hours,
-        activityName: formType === "activity" ? formActivityName.trim() : undefined,
-        createdAt: new Date().toISOString(),
-      };
-      updated = [...goals, newGoal];
+      await createGoal(goalData);
     }
 
-    setGoals(updated);
-    saveLocalGoals(updated);
     setDialogOpen(false);
   };
 
-  const handleDelete = (id: string) => {
-    const updated = goals.filter((g) => g.id !== id);
-    setGoals(updated);
-    saveLocalGoals(updated);
+  const handleDelete = async (id: string) => {
+    // Archive instead of hard delete — preserves historical intent.
+    await archiveGoal(id);
   };
 
   // Helper to compute progress metrics for a goal

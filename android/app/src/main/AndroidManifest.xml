@@ -22,6 +22,14 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
+            <!-- Deep link intent filter for Roost Home-Screen Widgets -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="roost" />
+            </intent-filter>
+
         </activity>
 
         <provider
@@ -33,6 +41,45 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths"></meta-data>
         </provider>
+
+        <!-- Roost Focus Timer Widget Receiver -->
+        <receiver
+            android:name=".widget.RoostFocusWidgetReceiver"
+            android:exported="true"
+            android:label="Roost Focus Timer">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/roost_focus_widget_info" />
+        </receiver>
+
+        <!-- Roost Time Breakdown Widget Receiver -->
+        <receiver
+            android:name=".widget.RoostBreakdownWidgetReceiver"
+            android:exported="true"
+            android:label="Roost Time Breakdown">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/roost_breakdown_widget_info" />
+        </receiver>
+
+        <!-- Roost Today Combined Widget Receiver -->
+        <receiver
+            android:name=".widget.RoostTodayWidgetReceiver"
+            android:exported="true"
+            android:label="Roost Today">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/roost_today_widget_info" />
+        </receiver>
     </application>
 
     <!-- Permissions -->

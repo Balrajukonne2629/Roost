@@ -19,6 +19,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import { studySessionsRepository } from "@/lib/repositories/study-sessions.repository";
 import { computePersonalAnalytics } from "@/lib/analytics-engine";
+import { roostWidgetBridge } from "@/lib/services/roost-widget-bridge";
+import { getOfflineStudySessions } from "@/lib/offline/offline-sessions-cache";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -183,7 +185,7 @@ export function useStudyAnalytics(): StudyAnalytics {
       const { data, error } = await supabase
         .from("study_sessions")
         .select(
-          "focus_seconds, started_at, subject, activity_id, study_activities(name)"
+          "id, focus_seconds, started_at, subject, activity_id, study_activities(name)"
         )
         .eq("user_id", user.id)
         .gte("started_at", fetchFrom)
@@ -197,7 +199,33 @@ export function useStudyAnalytics(): StudyAnalytics {
         return;
       }
 
-      const rows = (data ?? []) as unknown as SessionRow[];
+      // Merge remote DB sessions UNION local offline-cached sessions (dedupe by id)
+      const remoteList = (data ?? []) as any[];
+      const remoteIds = new Set(remoteList.map((r) => r.id));
+      const offlineSessions = getOfflineStudySessions().filter((s) => s.user_id === user.id);
+
+      const mergedRows: SessionRow[] = remoteList.map((r) => ({
+        focus_seconds: r.focus_seconds,
+        started_at: r.started_at,
+        subject: r.subject,
+        activity_id: r.activity_id,
+        study_activities: r.study_activities,
+      }));
+
+      for (const off of offlineSessions) {
+        if (!remoteIds.has(off.id) && off.started_at >= fetchFrom) {
+          mergedRows.push({
+            focus_seconds: off.focus_seconds,
+            started_at: off.started_at,
+            subject: off.subject,
+            activity_id: off.activity_id || null,
+            study_activities: null,
+          });
+        }
+      }
+
+      mergedRows.sort((a, b) => a.started_at.localeCompare(b.started_at));
+      const rows = mergedRows;
 
       const todayRows: SessionRow[] = [];
       const yesterdayRows: SessionRow[] = [];
@@ -249,6 +277,13 @@ export function useStudyAnalytics(): StudyAnalytics {
         todayTotalFocusSeconds: todayStats.totalFocusSeconds,
         todayHours: (todayStats.totalFocusSeconds / 3600).toFixed(2),
       });
+
+      // Synchronize exact pre-computed analytics snapshot with Roost native widgets
+      void roostWidgetBridge.syncAnalytics(
+        todayStats.totalFocusSeconds,
+        todayStats.activityBreakdown,
+        0
+      );
 
       setState({
         today: todayStats,

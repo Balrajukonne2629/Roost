@@ -6,6 +6,25 @@ import { calendarEventsRepository } from "@/lib/repositories/calendar-events.rep
 import { networkStatusService } from "@/lib/offline/use-network-status";
 import { syncQueueManager } from "@/lib/offline/sync-queue.model";
 import { getOfflineCalendarEvents, saveOfflineCalendarEvent, removeOfflineCalendarEvent } from "@/lib/offline/offline-calendar-cache";
+import {
+  expandRecurringEvents,
+  expandSingleEvent,
+  formatRecurrenceLabel,
+  type RecurrenceFrequency,
+  type WeekDay,
+  type CalendarEventOccurrence,
+  type BaseCalendarEvent,
+} from "./calendar/recurrence";
+import { deterministicRemindersService } from "@/lib/services/deterministic-reminders.service";
+
+export {
+  expandRecurringEvents,
+  expandSingleEvent,
+  formatRecurrenceLabel,
+  type RecurrenceFrequency,
+  type WeekDay,
+  type CalendarEventOccurrence,
+};
 
 export type EventType =
   | "exam" | "assignment" | "study" | "project_deadline"
@@ -15,7 +34,7 @@ export type EventVisibility = "private" | "shared";
 
 export interface EventAttachment { id: string; name: string; url: string }
 
-export interface CalendarEvent {
+export interface CalendarEvent extends BaseCalendarEvent {
   id: string;
   creator_id: string;
   title: string;
@@ -29,6 +48,12 @@ export interface CalendarEvent {
   reminder_minutes: number | null;
   visibility: EventVisibility;
   attachments: EventAttachment[];
+  recurrence_rule?: RecurrenceFrequency | null;
+  recurrence_interval?: number | null;
+  recurrence_days?: WeekDay[] | null;
+  recurrence_end_date?: string | null;
+  recurrence_count?: number | null;
+  recurrence_exceptions?: string[] | null;
   created_at: string;
   updated_at: string;
 }
@@ -56,11 +81,11 @@ interface Ctx {
   create: (e: NewEvent) => Promise<CalendarEvent | null>;
   update: (id: string, patch: Partial<CalendarEvent>) => Promise<void>;
   remove: (id: string) => Promise<void>;
-  eventsForDay: (date: Date) => CalendarEvent[];
-  eventsInRange: (from: Date, to: Date) => CalendarEvent[];
-  upcomingExams: CalendarEvent[];
-  todayEvents: CalendarEvent[];
-  tomorrowEvents: CalendarEvent[];
+  eventsForDay: (date: Date) => CalendarEventOccurrence[];
+  eventsInRange: (from: Date, to: Date) => CalendarEventOccurrence[];
+  upcomingExams: CalendarEventOccurrence[];
+  todayEvents: CalendarEventOccurrence[];
+  tomorrowEvents: CalendarEventOccurrence[];
 }
 
 const EvCtx = createContext<Ctx | null>(null);
@@ -155,6 +180,12 @@ export function CalendarProvider({ children }: { children: ReactNode }) {
       reminder_minutes: e.reminder_minutes ?? null,
       visibility: e.visibility,
       attachments: (e.attachments ?? []) as unknown,
+      recurrence_rule: e.recurrence_rule ?? null,
+      recurrence_interval: e.recurrence_interval ?? 1,
+      recurrence_days: e.recurrence_days ?? [],
+      recurrence_end_date: e.recurrence_end_date ?? null,
+      recurrence_count: e.recurrence_count ?? null,
+      recurrence_exceptions: e.recurrence_exceptions ?? [],
       created_at: nowIso,
       updated_at: nowIso,
     };
@@ -164,6 +195,15 @@ export function CalendarProvider({ children }: { children: ReactNode }) {
         const created = await calendarEventsRepository.create(payload as never);
         const eventObj = created as unknown as CalendarEvent;
         setEvents((prev) => [...prev.filter((x) => x.id !== eventObj.id), eventObj].sort((a, b) => a.starts_at.localeCompare(b.starts_at)));
+
+        if (eventObj.reminder_minutes != null && eventObj.starts_at) {
+          deterministicRemindersService.scheduleCalendarReminder({
+            id: eventObj.id,
+            title: eventObj.title,
+            startTime: eventObj.starts_at,
+          });
+        }
+
         return eventObj;
       } catch (error) {
         toast.error(error instanceof Error ? error.message : "Failed to create event");
@@ -174,7 +214,7 @@ export function CalendarProvider({ children }: { children: ReactNode }) {
       const localId = `local-event-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`;
       const localEvent: CalendarEvent = {
         id: localId,
-        ...(payload as unknown as Omit<CalendarEvent, "id">),
+        ...(payload as any),
         attachments: (e.attachments ?? []) as EventAttachment[],
       };
 
@@ -233,31 +273,31 @@ export function CalendarProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const eventsForDay: Ctx["eventsForDay"] = useCallback((date) => {
-    const from = startOfDay(date).getTime();
-    const to = endOfDay(date).getTime();
-    return events.filter((e) => {
-      const s = new Date(e.starts_at).getTime();
-      const en = e.ends_at ? new Date(e.ends_at).getTime() : s;
-      return en >= from && s <= to;
-    });
-  }, [events]);
-
   const eventsInRange: Ctx["eventsInRange"] = useCallback((from, to) => {
-    const f = from.getTime(); const t = to.getTime();
-    return events.filter((e) => {
-      const s = new Date(e.starts_at).getTime();
-      const en = e.ends_at ? new Date(e.ends_at).getTime() : s;
-      return en >= f && s <= t;
-    });
+    return expandRecurringEvents(events, from, to);
   }, [events]);
 
-  const upcomingExams = useMemo(
-    () => events.filter((e) => e.event_type === "exam" && new Date(e.starts_at).getTime() > Date.now()).sort((a,b) => a.starts_at.localeCompare(b.starts_at)),
-    [events]
-  );
+  const eventsForDay: Ctx["eventsForDay"] = useCallback((date) => {
+    const from = startOfDay(date);
+    const to = endOfDay(date);
+    return expandRecurringEvents(events, from, to);
+  }, [events]);
+
+  const upcomingExams = useMemo(() => {
+    const now = new Date();
+    const futureWindow = new Date(now.getTime() + 180 * 24 * 60 * 60 * 1000);
+    const examEvents = events.filter((e) => e.event_type === "exam");
+    return expandRecurringEvents(examEvents, now, futureWindow).filter(
+      (e) => new Date(e.starts_at).getTime() > now.getTime()
+    );
+  }, [events]);
+
   const todayEvents = useMemo(() => eventsForDay(new Date()), [eventsForDay]);
-  const tomorrowEvents = useMemo(() => { const d = new Date(); d.setDate(d.getDate()+1); return eventsForDay(d); }, [eventsForDay]);
+  const tomorrowEvents = useMemo(() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 1);
+    return eventsForDay(d);
+  }, [eventsForDay]);
 
   const value: Ctx = { events, ready, create, update, remove, eventsForDay, eventsInRange, upcomingExams, todayEvents, tomorrowEvents };
   return <EvCtx.Provider value={value}>{children}</EvCtx.Provider>;

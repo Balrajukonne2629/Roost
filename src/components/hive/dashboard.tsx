@@ -1,5 +1,6 @@
 import { motion, AnimatePresence } from "framer-motion";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
+import { toast } from "sonner";
 import {
   Flame,
   CalendarDays,
@@ -16,6 +17,7 @@ import {
   Activity,
   Users,
   Calendar,
+  CheckCircle2,
 } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { formatDuration, statusMeta, useLiveSessions } from "@/lib/live-sessions";
@@ -81,13 +83,13 @@ function renderSparklinePath(hours: number, streak: number): string {
   pts.push(hours);
 
   const max = Math.max(...pts, 4);
-  const width = 120;
-  const height = 18;
+  const width = 64;
+  const height = 16;
 
   return pts
     .map((val, idx) => {
-      const x = (idx / (pts.length - 1)) * width;
-      const y = height - (val / max) * (height - 4) - 2;
+      const x = Math.max(0, Math.min(width, (idx / (pts.length - 1)) * width));
+      const y = Math.max(1, Math.min(height - 1, height - (val / max) * (height - 4) - 2));
       return `${idx === 0 ? "M" : "L"} ${x.toFixed(1)} ${y.toFixed(1)}`;
     })
     .join(" ");
@@ -97,15 +99,30 @@ const CATEGORY_COLORS = ["#2997FF", "#22C98A", "#F5A623", "#8B5CF6", "#06B6D4", 
 
 export function Dashboard() {
   useTick(1000);
-  const { members, me, pauseTimer, resumeTimer } = useLiveSessions();
+  const { members, me, session, startTimer, pauseTimer, resumeTimer, stopTimer } = useLiveSessions();
   const { profile } = useAuth();
-  const { todayEvents, tomorrowEvents, events } = useCalendar();
-  const { todos, toggleTodo } = useTodos();
+  const { todayEvents, tomorrowEvents, events, eventsInRange } = useCalendar();
+  const { todos, toggleTodo, toggleDone } = useTodos();
   const analytics = useStudyAnalytics();
   const navigate = useNavigate();
   const [openSection, setOpenSection] = useState<string | null>(null);
   const [idleSubject, setIdleSubject] = useState("");
+  const [subjectError, setSubjectError] = useState(false);
+  const inputRef = useRef<HTMLInputElement | null>(null);
   const now = Date.now();
+
+  const handleStartFocus = async () => {
+    const trimmed = idleSubject.trim();
+    if (!trimmed) {
+      setSubjectError(true);
+      inputRef.current?.focus();
+      toast.error("Please enter a subject label before starting your focus session.");
+      return;
+    }
+    setSubjectError(false);
+    await startTimer(trimmed);
+    navigate({ to: "/timer" });
+  };
 
   const toggleSection = (sectionKey: string) => {
     setOpenSection((prev) => (prev === sectionKey ? null : sectionKey));
@@ -117,19 +134,29 @@ export function Dashboard() {
 
   const online = members.filter((m) => m.online);
 
-  const upcomingDeadlines = events
-    .filter(
-      (e) =>
-        ["assignment", "project_deadline", "placement", "hackathon"].includes(e.event_type) &&
-        new Date(e.starts_at).getTime() > now
-    )
-    .sort((a, b) => a.starts_at.localeCompare(b.starts_at))
-    .slice(0, 3);
+  const upcomingOccurrences = useMemo(() => {
+    const from = new Date(now);
+    const to = new Date(now + 30 * 24 * 60 * 60 * 1000);
+    return eventsInRange(from, to);
+  }, [eventsInRange, now]);
 
-  const upcomingStudy = events
-    .filter((e) => e.event_type === "study" && new Date(e.starts_at).getTime() > now)
-    .sort((a, b) => a.starts_at.localeCompare(b.starts_at))
-    .slice(0, 3);
+  const upcomingDeadlines = useMemo(() => {
+    return upcomingOccurrences
+      .filter(
+        (e) =>
+          ["assignment", "project_deadline", "placement", "hackathon"].includes(e.event_type) &&
+          new Date(e.starts_at).getTime() > now
+      )
+      .sort((a, b) => a.starts_at.localeCompare(b.starts_at))
+      .slice(0, 3);
+  }, [upcomingOccurrences, now]);
+
+  const upcomingStudy = useMemo(() => {
+    return upcomingOccurrences
+      .filter((e) => e.event_type === "study" && new Date(e.starts_at).getTime() > now)
+      .sort((a, b) => a.starts_at.localeCompare(b.starts_at))
+      .slice(0, 3);
+  }, [upcomingOccurrences, now]);
 
   const pendingTodos = todos.filter((t) => t.status !== "done");
 
@@ -226,8 +253,13 @@ export function Dashboard() {
     });
   }, [me?.streak]);
 
+  const weeklyTotalSeconds = useMemo(() => {
+    return weeklyChartData.reduce((sum, d) => sum + d.seconds, 0);
+  }, [weeklyChartData]);
+  const weeklyProgressPercent = Math.min(100, Math.round((weeklyTotalSeconds / (28 * 3600)) * 100));
+
   return (
-    <div className="p-4 lg:p-6 xl:p-8 max-w-[1536px] mx-auto space-y-6 pb-20 text-[#F2F5F7]">
+    <div className="p-4 lg:p-6 xl:p-8 max-w-[1536px] mx-auto space-y-6 pb-20 text-foreground">
       {/* ─── MOBILE DASHBOARD LAYOUT (lg:hidden) ─── */}
       <div className="block lg:hidden space-y-5">
         {/* Header */}
@@ -409,227 +441,300 @@ export function Dashboard() {
 
       {/* ─── DESKTOP WORKSPACE DASHBOARD (hidden lg:block) ─── */}
       <div className="hidden lg:block space-y-6">
-        {/* 1. HEADER */}
-        <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2 pb-1 border-b border-white/[0.06]">
-          <div>
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-[#59626B]">
-              WORKSPACE • HIVE COMMAND CENTER
-            </div>
-            <h1 className="text-2xl font-bold tracking-tight text-[#F2F5F7] mt-0.5">
-              Good {new Date().getHours() < 12 ? "morning" : new Date().getHours() < 18 ? "afternoon" : "evening"},{" "}
-              {profile?.full_name?.split(" ")[0] || "Balraju"}
-            </h1>
-            <p className="text-xs text-[#89929C] mt-0.5">
-              {fmtDuration(todayTotalSeconds)} focused · {progressPercent}% of daily goal
-            </p>
-          </div>
-          <div className="text-xs font-medium text-[#89929C] shrink-0">
-            {new Date().toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" })}
+        {/* 1. GREETING HEADER */}
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-foreground">
+            Good {new Date().getHours() < 12 ? "morning" : new Date().getHours() < 18 ? "afternoon" : "evening"},{" "}
+            {profile?.full_name?.split(" ")[0] || "Balraju"}. 👋
+          </h1>
+          <div className="text-xs font-bold uppercase tracking-wider text-muted-foreground mt-1">
+            {new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" }).toUpperCase()}
           </div>
         </div>
 
-        {/* 2. UNIFIED KPI STRIP (Responsive 2-col on 1024-1279px, 4-col on 1280px+) */}
-        <div className="grid grid-cols-2 xl:grid-cols-4 bg-[#0F151D] border border-white/[0.07] rounded-xl p-3 gap-y-2 xl:gap-y-0 divide-y xl:divide-y-0 xl:divide-x divide-white/[0.06]">
-          <div className="px-4 py-1 flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-[#2997FF]/10 text-[#2997FF] grid place-items-center shrink-0">
-              <Clock className="w-4 h-4" />
-            </div>
-            <div>
-              <div className="text-[10px] font-semibold uppercase tracking-wider text-[#59626B]">Focus Today</div>
-              <div className="text-sm font-bold tabular-nums text-[#F2F5F7]">{fmtDuration(todayTotalSeconds)}</div>
-            </div>
-          </div>
-
-          <div className="px-4 py-1 flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-[#F5A623]/10 text-[#F5A623] grid place-items-center shrink-0">
-              <Flame className="w-4 h-4 fill-[#F5A623]/20" />
-            </div>
-            <div>
-              <div className="text-[10px] font-semibold uppercase tracking-wider text-[#59626B]">Study Streak</div>
-              <div className="text-sm font-bold tabular-nums text-[#F2F5F7]">{me?.streak || 6} Days</div>
-            </div>
-          </div>
-
-          <div className="px-4 py-1 flex items-center gap-3 pt-2 xl:pt-1">
-            <div className="w-8 h-8 rounded-lg bg-[#22C98A]/10 text-[#22C98A] grid place-items-center shrink-0">
-              <Users className="w-4 h-4" />
-            </div>
-            <div>
-              <div className="text-[10px] font-semibold uppercase tracking-wider text-[#59626B]">Team Online</div>
-              <div className="text-sm font-bold tabular-nums text-[#F2F5F7]">{online.length} / {members.length}</div>
-            </div>
-          </div>
-
-          <div className="px-4 py-1 flex items-center gap-3 pt-2 xl:pt-1">
-            <div className="w-8 h-8 rounded-lg bg-[#22C98A]/10 text-[#22C98A] grid place-items-center shrink-0">
-              <Activity className="w-4 h-4" />
-            </div>
-            <div>
-              <div className="text-[10px] font-semibold uppercase tracking-wider text-[#59626B]">Sync Status</div>
-              <div className="text-sm font-bold text-[#F2F5F7] flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-[#22C98A] animate-pulse" />
-                <span>Live Synced</span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* 3. PRIMARY WORKSPACE (Stacked on 1024-1279px, 60/40 Split on 1280px+) */}
+        {/* 2. TOP CARDS (CURRENT FOCUS + TODAY'S AGENDA) */}
         <div className="grid grid-cols-12 gap-5">
-          {/* LEFT: CURRENT FOCUS */}
-          <div className="col-span-12 xl:col-span-7 bg-[#0F151D] border border-white/[0.07] rounded-xl p-5 space-y-4">
-            <div className="flex items-center justify-between">
-              <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#59626B]">CURRENT FOCUS</span>
-              {isMySessionActive && (
-                <span className="text-[10px] font-mono font-medium px-2 py-0.5 rounded-full bg-[#22C98A]/10 text-[#22C98A] border border-[#22C98A]/20 flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#22C98A] animate-pulse" />
-                  LIVE
-                </span>
-              )}
+          {/* LEFT CARD: CURRENT FOCUS */}
+          <div className="col-span-12 xl:col-span-8 p-6 rounded-2xl bg-card border border-border flex flex-col justify-between space-y-4 shadow-sm">
+            <div className="space-y-3">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                CURRENT FOCUS
+              </div>
+
+              <div>
+                <h2 className="text-2xl font-bold tracking-tight text-foreground">
+                  {isMySessionActive ? myCurrentSubject : "Ready to Focus?"}
+                </h2>
+                <div className="flex items-center gap-2 mt-2 flex-wrap">
+                  <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-primary/10 text-primary border border-primary/20">
+                    Focus Target
+                  </span>
+                  <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-500/10 text-amber-500 border border-amber-500/20">
+                    High Priority
+                  </span>
+                  <span className="text-xs text-muted-foreground flex items-center gap-1 ml-1">
+                    <Clock className="w-3.5 h-3.5" />
+                    <span>4h Daily Goal</span>
+                  </span>
+                </div>
+              </div>
+
+              <p className="text-xs text-muted-foreground max-w-xl">
+                {isMySessionActive
+                  ? session?.notes || "Focus session running with real-time sync across devices."
+                  : "Start a focus timer to log your deep work and update your team presence in real time."}
+              </p>
             </div>
 
-            {isMySessionActive ? (
-              <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h2 className="text-xl font-bold tracking-tight text-[#F2F5F7]">{myCurrentSubject}</h2>
-                    <p className="text-xs text-[#89929C] mt-0.5">
-                      {me?.notes ? me.notes : "Focus session running with real-time sync"}
-                    </p>
+            <div className="flex items-center justify-between gap-6 pt-2">
+              {/* Left Action Controls */}
+              <div className="flex-1 max-w-lg">
+                {isMySessionActive ? (
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      onClick={() => (isMyBreak ? resumeTimer() : pauseTimer())}
+                      className="px-4 py-2 rounded-xl bg-secondary text-secondary-foreground text-xs font-semibold hover:bg-secondary/80 transition-colors cursor-pointer flex items-center gap-1.5"
+                    >
+                      {isMyBreak ? <Play className="w-3.5 h-3.5 fill-current" /> : <Pause className="w-3.5 h-3.5" />}
+                      <span>{isMyBreak ? "Resume" : "Pause"}</span>
+                    </button>
+                    <button
+                      onClick={() => stopTimer()}
+                      className="px-4 py-2 rounded-xl bg-destructive/15 text-destructive hover:bg-destructive/25 text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5"
+                    >
+                      <Square className="w-3.5 h-3.5 fill-current" />
+                      <span>Stop</span>
+                    </button>
+                    <Link
+                      to="/timer"
+                      className="px-4 py-2 rounded-xl bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary/90 transition-colors flex items-center gap-1.5 ml-auto"
+                    >
+                      <span>Open Timer</span>
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </Link>
                   </div>
-                  <div className="text-2xl font-mono font-bold text-[#2997FF] tabular-nums">
-                    {formatDuration(mySessionMs)}
+                ) : (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-2">
+                      <motion.div
+                        animate={subjectError ? { x: [-8, 8, -6, 6, -3, 3, 0] } : {}}
+                        transition={{ duration: 0.4 }}
+                        className="flex-1"
+                      >
+                        <input
+                          ref={inputRef}
+                          type="text"
+                          placeholder="What are you studying right now? (e.g. DSA, OS)"
+                          value={idleSubject}
+                          onChange={(e) => {
+                            setIdleSubject(e.target.value);
+                            if (subjectError && e.target.value.trim()) {
+                              setSubjectError(false);
+                            }
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              handleStartFocus();
+                            }
+                          }}
+                          className={cn(
+                            "w-full h-10 px-3.5 rounded-xl border bg-background text-xs text-foreground placeholder:text-muted-foreground focus:outline-none transition-all",
+                            subjectError
+                              ? "border-destructive ring-2 ring-destructive/25"
+                              : "border-border focus:ring-1 focus:ring-primary"
+                          )}
+                        />
+                      </motion.div>
+                      <button
+                        onClick={handleStartFocus}
+                        className="h-10 px-4 rounded-xl bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary/90 transition-colors shrink-0 flex items-center gap-1.5 cursor-pointer shadow-sm active:scale-95"
+                      >
+                        <Play className="w-3.5 h-3.5 fill-current" />
+                        <span>Start Focus Session</span>
+                      </button>
+                    </div>
+                    {subjectError && (
+                      <motion.p
+                        initial={{ opacity: 0, y: -4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        className="text-[11px] font-medium text-destructive ml-1"
+                      >
+                        Please enter a subject name first
+                      </motion.p>
+                    )}
                   </div>
-                </div>
-
-                <div className="space-y-1.5 pt-1">
-                  <div className="flex items-center justify-between text-xs text-[#89929C]">
-                    <span>Today's progress: <strong className="text-[#F2F5F7]">{fmtDuration(todayTotalSeconds)}</strong> / 4h goal</span>
-                    <span className="font-mono font-bold text-[#2997FF]">{progressPercent}%</span>
-                  </div>
-                  <div className="w-full h-1.5 rounded-full bg-[#16212C] overflow-hidden">
-                    <div className="h-full bg-[#2997FF] rounded-full transition-all duration-500" style={{ width: `${progressPercent}%` }} />
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between pt-2 border-t border-white/[0.05]">
-                  <Link
-                    to="/timer"
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#2997FF] text-white text-xs font-semibold hover:bg-[#2997FF]/90 transition-colors"
-                  >
-                    <span>Open Study Timer</span>
-                    <ChevronRight className="w-3.5 h-3.5" />
-                  </Link>
-                  <button
-                    onClick={() => (isMyBreak ? resumeTimer() : pauseTimer())}
-                    className="px-3.5 py-2 rounded-lg bg-[#16212C] text-[#89929C] hover:text-[#F2F5F7] border border-white/[0.06] text-xs font-medium transition-colors cursor-pointer"
-                  >
-                    {isMyBreak ? "Resume" : "Pause"}
-                  </button>
-                </div>
+                )}
               </div>
-            ) : (
-              <div className="space-y-3">
-                <div className="text-sm font-semibold text-[#F2F5F7]">Start Study</div>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    placeholder="What are you studying right now?"
-                    value={idleSubject}
-                    onChange={(e) => setIdleSubject(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && idleSubject.trim()) {
-                        navigate({ to: "/timer" });
-                      }
-                    }}
-                    className="flex-1 h-9 px-3 rounded-lg border border-white/[0.08] bg-[#0B0F12] text-xs text-[#F2F5F7] placeholder:text-[#59626B] focus:outline-none focus:border-[#2997FF]/50 transition-colors"
+
+              {/* Right Circular Gauge */}
+              <div className="relative w-28 h-28 shrink-0 flex items-center justify-center">
+                <svg className="w-full h-full -rotate-90" viewBox="0 0 100 100">
+                  <circle
+                    cx="50"
+                    cy="50"
+                    r="40"
+                    className="stroke-muted/30"
+                    strokeWidth="7"
+                    fill="transparent"
                   />
-                  <button
-                    onClick={() => navigate({ to: "/timer" })}
-                    className="h-9 px-4 rounded-lg bg-[#2997FF] text-white text-xs font-semibold hover:bg-[#2997FF]/90 transition-colors shrink-0 cursor-pointer"
-                  >
-                    Start
-                  </button>
-                </div>
-
-                <div className="space-y-1 pt-1">
-                  <div className="flex items-center justify-between text-xs text-[#89929C]">
-                    <span>Today's focus</span>
-                    <span className="font-semibold text-[#F2F5F7]">{fmtDuration(todayTotalSeconds)} / 4h goal</span>
-                  </div>
-                  <div className="w-full h-1.5 rounded-full bg-[#16212C] overflow-hidden">
-                    <div className="h-full bg-[#2997FF] rounded-full transition-all duration-500" style={{ width: `${progressPercent}%` }} />
-                  </div>
+                  <circle
+                    cx="50"
+                    cy="50"
+                    r="40"
+                    stroke="#2997FF"
+                    strokeWidth="7"
+                    strokeDasharray={251.32}
+                    strokeDashoffset={251.32 - (251.32 * progressPercent) / 100}
+                    strokeLinecap="round"
+                    fill="transparent"
+                    className="transition-all duration-700 ease-out"
+                  />
+                </svg>
+                <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none">
+                  <span className="text-[9px] font-bold uppercase tracking-wider text-muted-foreground">TODAY</span>
+                  <span className="text-sm font-bold font-mono tracking-tight text-foreground">{fmtDuration(todayTotalSeconds)}</span>
+                  <span className="text-[9px] text-muted-foreground">of 4h goal</span>
                 </div>
               </div>
-            )}
+            </div>
           </div>
 
-          {/* RIGHT: TODAY'S AGENDA */}
-          <div className="col-span-12 xl:col-span-5 bg-[#0F151D] border border-white/[0.07] rounded-xl p-5 flex flex-col justify-between space-y-3">
+          {/* RIGHT CARD: TODAY'S AGENDA */}
+          <div className="col-span-12 xl:col-span-4 p-6 rounded-2xl bg-card border border-border flex flex-col justify-between space-y-4 shadow-sm">
             <div>
-              <div className="flex items-center justify-between pb-2 border-b border-white/[0.06]">
-                <h3 className="text-[10.5px] font-bold uppercase tracking-wider text-[#59626B]">TODAY'S AGENDA</h3>
-                <Link to="/calendar" className="text-xs font-medium text-[#2997FF] hover:underline flex items-center gap-1">
-                  <span>View Calendar</span>
-                  <ArrowUpRight className="w-3.5 h-3.5" />
-                </Link>
+              <div className="flex items-center justify-between pb-2 border-b border-border">
+                <h3 className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                  TODAY'S AGENDA
+                </h3>
+                <button
+                  onClick={() => openQuickAdd("task")}
+                  className="text-xs text-primary font-medium hover:underline flex items-center gap-1 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add Task</span>
+                </button>
               </div>
 
-              <div className="pt-3">
-                {todayEvents.length === 0 ? (
-                  <div className="py-4 text-center text-xs text-[#59626B]">
-                    <p className="text-[#89929C] font-medium">Nothing scheduled for today</p>
+              <div className="pt-3 space-y-2">
+                {todayEvents.length === 0 && pendingTodos.length === 0 ? (
+                  <div className="py-6 text-center text-xs text-muted-foreground">
+                    <p className="font-medium text-foreground">Nothing scheduled for today</p>
                     <p className="mt-0.5">You're clear for today.</p>
                   </div>
                 ) : (
-                  <div className="space-y-2.5 relative before:absolute before:inset-y-2 before:left-[11px] before:w-[1px] before:bg-white/[0.08]">
-                    {todayEvents.slice(0, 3).map((e, idx) => {
-                      const colors = ["bg-[#2997FF]", "bg-[#22C98A]", "bg-[#F5A623]"];
-                      return (
-                        <div key={e.id} className="flex items-start gap-3 relative pl-1">
-                          <div className={cn("w-2 h-2 rounded-full mt-1.5 ring-4 ring-[#0F151D] shrink-0 z-10", colors[idx % 3])} />
-                          <div className="min-w-0 flex-1 flex items-center justify-between gap-2">
-                            <span className="text-[13px] font-medium text-[#F2F5F7] truncate">{e.title}</span>
-                            <span className="text-[11px] font-mono text-[#89929C] shrink-0">
-                              {new Date(e.starts_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-                            </span>
-                          </div>
+                  <>
+                    {todayEvents.slice(0, 2).map((e) => (
+                      <div key={e.id} className="flex items-center justify-between text-xs p-2 rounded-lg bg-muted/40 border border-border/50">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="w-2 h-2 rounded-full bg-primary shrink-0" />
+                          <span className="font-medium text-foreground truncate">{e.title}</span>
                         </div>
-                      );
-                    })}
-                  </div>
+                        <span className="font-mono text-[11px] text-muted-foreground shrink-0 ml-2">
+                          {new Date(e.starts_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                        </span>
+                      </div>
+                    ))}
+                    {pendingTodos.slice(0, 2).map((t) => (
+                      <div
+                        key={t.id}
+                        onClick={() => toggleTodo(t.id)}
+                        className="flex items-center justify-between text-xs p-2 rounded-lg hover:bg-muted/40 transition-colors cursor-pointer"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Square className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                          <span className="font-medium text-foreground truncate">{t.title}</span>
+                        </div>
+                        <span className="text-[11px] text-muted-foreground shrink-0 ml-2">
+                          {t.due_date ? new Date(t.due_date).toLocaleDateString([], { month: "short", day: "numeric" }) : "Today"}
+                        </span>
+                      </div>
+                    ))}
+                  </>
                 )}
               </div>
             </div>
 
-            <button
-              onClick={() => openQuickAdd("event")}
-              className="text-xs text-[#2997FF] font-medium hover:underline flex items-center gap-1 pt-1 cursor-pointer"
+            <Link
+              to="/calendar"
+              className="text-xs font-medium text-primary hover:underline flex items-center gap-1 pt-2 border-t border-border"
             >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Add event</span>
-            </button>
+              <span>View Calendar</span>
+              <ArrowUpRight className="w-3.5 h-3.5" />
+            </Link>
           </div>
         </div>
 
-        {/* 4. TEAM ROOM (2 columns on 1024-1279px, 4 columns on 1280px+) */}
-        <div className="space-y-3 pt-1">
-          <div className="flex items-center justify-between">
-            <h3 className="text-[10.5px] font-bold uppercase tracking-wider text-[#59626B]">
-              TEAM ROOM · <span className="text-[#22C98A] font-semibold">{online.length} online</span> · {members.length} members
-            </h3>
+        {/* 3. MIDDLE STAT CARDS (4 COLUMNS) */}
+        <div className="grid grid-cols-2 xl:grid-cols-4 gap-4">
+          {/* Card 1: FOCUS TODAY */}
+          <div className="p-4 rounded-xl bg-card border border-border flex items-center gap-3.5 shadow-sm">
+            <div className="w-10 h-10 rounded-xl bg-emerald-500/10 text-emerald-500 grid place-items-center shrink-0">
+              <Clock className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">FOCUS TODAY</div>
+              <div className="text-lg font-bold text-foreground flex items-baseline gap-2 mt-0.5">
+                <span>{fmtDuration(todayTotalSeconds)}</span>
+                <span className="text-xs text-emerald-500 font-semibold">{progressPercent}%</span>
+              </div>
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 xl:grid-cols-4 gap-3">
+          {/* Card 2: STUDY STREAK */}
+          <div className="p-4 rounded-xl bg-card border border-border flex items-center gap-3.5 shadow-sm">
+            <div className="w-10 h-10 rounded-xl bg-amber-500/10 text-amber-500 grid place-items-center shrink-0">
+              <Flame className="w-5 h-5 fill-amber-500/20" />
+            </div>
+            <div>
+              <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">STUDY STREAK</div>
+              <div className="text-lg font-bold text-foreground mt-0.5">
+                {me?.streak || 12} Days
+              </div>
+            </div>
+          </div>
+
+          {/* Card 3: TASKS COMPLETED */}
+          <div className="p-4 rounded-xl bg-card border border-border flex items-center gap-3.5 shadow-sm">
+            <div className="w-10 h-10 rounded-xl bg-primary/10 text-primary grid place-items-center shrink-0">
+              <CheckCircle2 className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">TASKS COMPLETED</div>
+              <div className="text-lg font-bold text-foreground mt-0.5">
+                {todos.filter((t) => t.status === "done").length} / {todos.length || 2}
+              </div>
+            </div>
+          </div>
+
+          {/* Card 4: TEAM ONLINE */}
+          <div className="p-4 rounded-xl bg-card border border-border flex items-center gap-3.5 shadow-sm">
+            <div className="w-10 h-10 rounded-xl bg-sky-500/10 text-sky-500 grid place-items-center shrink-0">
+              <Users className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">TEAM ONLINE</div>
+              <div className="text-lg font-bold text-foreground mt-0.5">
+                {online.length} / {members.length || 4}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* 4. BOTTOM SECTION: TEAM PRESENCE */}
+        <div className="space-y-3.5 pt-1">
+          <div className="flex items-center justify-between">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+              TEAM PRESENCE · <span className="text-emerald-500 font-semibold">{online.length} ONLINE</span>
+            </h3>
+            <Link to="/presence" className="text-xs font-medium text-primary hover:underline flex items-center gap-1">
+              <span>View Team Presence</span>
+              <ArrowUpRight className="w-3.5 h-3.5" />
+            </Link>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
             {members.slice(0, 4).map((m) => {
-              const meta = statusMeta[m.status];
-              const isSessionActive =
-                m.status === "studying" ||
-                m.status === "coding" ||
-                m.status === "reading" ||
-                m.status === "break" ||
-                m.status === "paused";
+              const isMe = m.user_id === profile?.id || m.user_id === me?.user_id;
               const memberTodayHrs = getMemberTodayHours(m);
               const sparklineD = renderSparklinePath(memberTodayHrs, m.streak);
 
@@ -637,59 +742,62 @@ export function Dashboard() {
                 <div
                   key={m.user_id}
                   className={cn(
-                    "rounded-xl p-3.5 space-y-2.5 transition-all border",
-                    m.online
-                      ? "bg-[#121A23] border-[#22C98A]/30"
-                      : "bg-[#0F151D] border-white/[0.06] opacity-80 hover:opacity-100"
+                    "rounded-xl p-4 space-y-3 transition-all border bg-card shadow-sm",
+                    m.online ? "border-emerald-500/30" : "border-border opacity-85 hover:opacity-100"
                   )}
                 >
                   {/* Identity */}
-                  <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="flex items-center gap-3 min-w-0">
                     <div className="relative shrink-0">
-                      <Avatar className="w-8 h-8 border border-white/[0.08]">
+                      <Avatar className="w-9 h-9 border border-border">
                         {m.avatar_url && <AvatarImage src={m.avatar_url} alt={m.name} />}
                         <AvatarFallback className="text-xs font-semibold" style={{ backgroundColor: m.color + "22", color: m.color }}>
                           {m.initials}
                         </AvatarFallback>
                       </Avatar>
                       {m.online && (
-                        <span className="absolute bottom-0 right-0 w-2 h-2 rounded-full bg-[#22C98A] border border-[#121A23]" />
+                        <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-500 border-2 border-card" />
                       )}
                     </div>
                     <div className="min-w-0 flex-1">
-                      <div className={cn("text-[13px] font-semibold tracking-tight truncate", m.online ? "text-[#F2F5F7]" : "text-[#89929C]")}>
-                        {m.name}
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="text-sm font-semibold truncate text-foreground">{m.name}</span>
+                        {isMe && (
+                          <span className="px-1.5 py-0.2 rounded text-[10px] bg-primary/15 text-primary font-medium shrink-0">
+                            You
+                          </span>
+                        )}
                       </div>
-                      <div className="text-[10.5px] text-[#59626B] truncate">{m.department || "IT • 5th Sem"}</div>
-                    </div>
-                  </div>
-
-                  {/* Metrics */}
-                  <div className="grid grid-cols-2 gap-2 pt-1 border-t border-white/[0.05] text-xs">
-                    <div>
-                      <div className="text-[9px] text-[#59626B] uppercase font-bold tracking-wider">TODAY</div>
-                      <div className="text-xs font-bold text-[#F2F5F7] mt-0.5">{formatHumanHours(memberTodayHrs)}</div>
-                    </div>
-                    <div>
-                      <div className="text-[9px] text-[#59626B] uppercase font-bold tracking-wider">STREAK</div>
-                      <div className="text-xs font-bold text-[#F2F5F7] mt-0.5 flex items-center gap-1">
-                        <span>{m.streak}d</span>
-                        <Flame className="w-3 h-3 text-[#F5A623] fill-[#F5A623]/20" />
+                      <div className="text-xs mt-0.5 truncate">
+                        {m.online ? (
+                          <span className="text-emerald-500 font-medium">● Online</span>
+                        ) : (
+                          <span className="text-muted-foreground">Last active {formatLastActive(m.updated_at)}</span>
+                        )}
                       </div>
                     </div>
                   </div>
 
-                  {/* Sparkline */}
-                  <div className="pt-0.5">
-                    <svg width="100%" height="18" className="overflow-visible opacity-70">
-                      <path
-                        d={sparklineD}
-                        fill="none"
-                        stroke={m.online ? "#2997FF" : "#59626B"}
-                        strokeWidth="1.5"
-                        strokeLinecap="round"
-                      />
-                    </svg>
+                  {/* Metrics & Sparkline */}
+                  <div className="flex items-center justify-between pt-2 border-t border-border text-xs">
+                    <div className="font-medium text-foreground">
+                      {formatHumanHours(memberTodayHrs)} <span className="text-muted-foreground font-normal">today</span>
+                    </div>
+                    <div className="font-medium text-foreground">
+                      {m.streak || 0}d <span className="text-muted-foreground font-normal">streak</span>
+                    </div>
+                    <div className="w-16 h-4 overflow-hidden shrink-0 flex items-center justify-end">
+                      <svg viewBox="0 0 64 16" className="w-16 h-4 overflow-hidden opacity-80" preserveAspectRatio="none">
+                        <path
+                          d={sparklineD}
+                          fill="none"
+                          stroke={m.online ? "#22C98A" : "#89929C"}
+                          strokeWidth="1.5"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
+                    </div>
                   </div>
                 </div>
               );
@@ -697,76 +805,89 @@ export function Dashboard() {
           </div>
         </div>
 
-        {/* 5. ANALYTICS (Focus This Week + Today's Breakdown) */}
-        <div className="grid grid-cols-12 gap-5 pt-1">
-          {/* FOCUS THIS WEEK (Stacked on 1024-1279px, 65% on 1280px+) */}
-          <div className="col-span-12 xl:col-span-8 bg-[#0F151D] border border-white/[0.07] rounded-xl p-5 space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="text-[10.5px] font-bold uppercase tracking-wider text-[#59626B]">FOCUS THIS WEEK</h3>
-              <div className="text-xs text-[#89929C] flex items-center gap-3">
-                <span className="flex items-center gap-1.5">
-                  <span className="w-3 h-0.5 bg-[#2997FF] rounded" /> Actual
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <span className="w-3 h-0.5 border-b border-dashed border-[#59626B]" /> 4h Target
-                </span>
+        {/* 5. FOCUS THIS WEEK + TODAY'S BREAKDOWN (60/40 Split) */}
+        <div className="grid grid-cols-12 gap-5">
+          {/* FOCUS THIS WEEK */}
+          <div className="col-span-12 xl:col-span-7 p-6 rounded-2xl bg-card border border-border flex flex-col justify-between space-y-4 shadow-sm">
+            <div>
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                    FOCUS THIS WEEK
+                  </div>
+                  <div className="text-2xl font-bold tracking-tight text-foreground mt-1">
+                    {fmtDuration(weeklyTotalSeconds || todayTotalSeconds)}
+                  </div>
+                </div>
+                <div className="text-xs text-muted-foreground flex items-center gap-4">
+                  <span className="flex items-center gap-1.5">
+                    <span className="w-3 h-0.5 bg-[#2997FF] rounded" /> Actual
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <span className="w-3 h-0.5 border-b border-dashed border-muted-foreground" /> 4h Daily Target
+                  </span>
+                </div>
               </div>
-            </div>
 
-            <div className="h-[190px] w-full pt-1">
-              {analytics.loading ? (
-                <div className="h-full flex items-center justify-center text-xs text-[#59626B]">
-                  <span>Loading activity data...</span>
-                </div>
-              ) : !hasWeeklyData ? (
-                <div className="h-full flex items-center justify-center rounded-lg border border-dashed border-white/[0.06] text-xs text-[#59626B]">
-                  <span>No sessions recorded in the last 7 days</span>
-                </div>
-              ) : (
+              {/* Area Chart */}
+              <div className="h-[210px] w-full pt-3">
                 <ResponsiveContainer width="100%" height="100%">
                   <AreaChart data={weeklyChartData} margin={{ top: 10, right: 10, left: -25, bottom: 0 }}>
                     <defs>
-                      <linearGradient id="areaGradientSimple" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#2997FF" stopOpacity={0.25} />
+                      <linearGradient id="areaGradientDesktop" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#2997FF" stopOpacity={0.3} />
                         <stop offset="95%" stopColor="#2997FF" stopOpacity={0.0} />
                       </linearGradient>
                     </defs>
-                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(255,255,255,0.05)" />
-                    <XAxis dataKey="day" tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: "#59626B" }} />
-                    <YAxis tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: "#59626B" }} />
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(255,255,255,0.06)" />
+                    <XAxis dataKey="day" tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: "#89929C" }} />
+                    <YAxis tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: "#89929C" }} domain={[0, 8]} ticks={[0, 2, 4, 6, 8]} />
                     <Tooltip
                       content={({ active, payload }) => {
                         if (!active || !payload?.length) return null;
                         const data = payload[0].payload;
                         return (
-                          <div className="rounded-lg border border-white/[0.1] bg-[#121A23] p-2.5 text-xs shadow-2xl space-y-1">
-                            <div className="font-bold text-[#F2F5F7]">{data.day} ({data.date})</div>
-                            <div className="text-[#2997FF] font-semibold">{fmtDuration(data.seconds)}</div>
-                            <div className="text-[11px] text-[#89929C]">{data.sessionCount} {data.sessionCount === 1 ? "session" : "sessions"}</div>
+                          <div className="rounded-xl border border-border bg-card p-2.5 text-xs shadow-xl space-y-1">
+                            <div className="font-bold text-foreground">{data.day} ({data.date})</div>
+                            <div className="text-primary font-semibold">{fmtDuration(data.seconds)}</div>
+                            <div className="text-[11px] text-muted-foreground">{data.sessionCount} {data.sessionCount === 1 ? "session" : "sessions"}</div>
                           </div>
                         );
                       }}
                     />
-                    <ReferenceLine y={4.0} stroke="#59626B" strokeDasharray="4 4" strokeOpacity={0.6} />
-                    <Area type="monotone" dataKey="hours" stroke="#2997FF" strokeWidth={2} fillOpacity={1} fill="url(#areaGradientSimple)" />
+                    <ReferenceLine y={4.0} stroke="#89929C" strokeDasharray="4 4" strokeOpacity={0.6} />
+                    <Area type="monotone" dataKey="hours" stroke="#2997FF" strokeWidth={2.5} fillOpacity={1} fill="url(#areaGradientDesktop)" />
                   </AreaChart>
                 </ResponsiveContainer>
-              )}
+              </div>
+            </div>
+
+            {/* Weekly Target Progress Bar */}
+            <div className="flex items-center justify-between gap-4 pt-3 border-t border-border text-xs">
+              <span className="text-muted-foreground font-medium shrink-0">Weekly Target: 28h</span>
+              <div className="flex-1 h-2 rounded-full bg-secondary overflow-hidden max-w-md">
+                <div className="h-full bg-primary rounded-full transition-all duration-500" style={{ width: `${weeklyProgressPercent}%` }} />
+              </div>
+              <span className="font-mono font-bold text-foreground shrink-0">{weeklyProgressPercent}%</span>
             </div>
           </div>
 
-          {/* TODAY'S FOCUS BREAKDOWN (Stacked on 1024-1279px, 35% on 1280px+) */}
-          <div className="col-span-12 xl:col-span-4 bg-[#0F151D] border border-white/[0.07] rounded-xl p-5 flex flex-col justify-between space-y-3">
-            <div className="text-[10.5px] font-bold uppercase tracking-wider text-[#59626B]">TODAY'S FOCUS BREAKDOWN</div>
+          {/* TODAY'S BREAKDOWN */}
+          <div className="col-span-12 xl:col-span-5 p-6 rounded-2xl bg-card border border-border flex flex-col justify-between space-y-4 shadow-sm">
+            <div className="flex items-center justify-between pb-1">
+              <h3 className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                TODAY'S BREAKDOWN
+              </h3>
+              <span className="text-xs font-mono font-bold text-primary">
+                {fmtDuration(todayTotalSeconds)}
+              </span>
+            </div>
 
-            <div className="h-[120px] w-full flex items-center justify-center relative">
-              {analytics.loading ? (
-                <div className="h-full flex items-center justify-center text-xs text-[#59626B]">
-                  <span>Loading breakdown...</span>
-                </div>
-              ) : !todayBreakdown.hasData ? (
-                <div className="h-full w-full flex items-center justify-center rounded-lg border border-dashed border-white/[0.06] text-xs text-[#59626B] text-center p-2">
-                  <span>No sessions recorded today</span>
+            {/* Donut Chart */}
+            <div className="h-[145px] w-full flex items-center justify-center relative">
+              {!todayBreakdown.hasData ? (
+                <div className="h-full w-full flex items-center justify-center rounded-xl border border-dashed border-border text-xs text-muted-foreground text-center p-3">
+                  <span>Start a focus session to see activity breakdown</span>
                 </div>
               ) : (
                 <>
@@ -776,8 +897,8 @@ export function Dashboard() {
                         data={todayBreakdown.items}
                         cx="50%"
                         cy="50%"
-                        innerRadius={36}
-                        outerRadius={52}
+                        innerRadius={42}
+                        outerRadius={62}
                         paddingAngle={3}
                         dataKey="value"
                       >
@@ -790,10 +911,10 @@ export function Dashboard() {
                           if (!active || !payload?.length) return null;
                           const data = payload[0].payload;
                           return (
-                            <div className="rounded-lg border border-white/[0.1] bg-[#121A23] p-2.5 text-xs shadow-2xl space-y-1">
-                              <div className="font-bold text-[#F2F5F7]">{data.name}</div>
-                              <div className="text-[#2997FF] font-semibold">{data.durationFormatted} ({data.percent}%)</div>
-                              <div className="text-[11px] text-[#89929C]">{data.sessionCount} {data.sessionCount === 1 ? "session" : "sessions"}</div>
+                            <div className="rounded-xl border border-border bg-card p-2.5 text-xs shadow-xl space-y-1">
+                              <div className="font-bold text-foreground">{data.name}</div>
+                              <div className="text-primary font-semibold">{data.durationFormatted} ({data.percent}%)</div>
+                              <div className="text-[11px] text-muted-foreground">{data.sessionCount} {data.sessionCount === 1 ? "session" : "sessions"}</div>
                             </div>
                           );
                         }}
@@ -801,27 +922,28 @@ export function Dashboard() {
                     </PieChart>
                   </ResponsiveContainer>
                   <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-                    <span className="text-sm font-mono font-bold text-[#F2F5F7]">{fmtDuration(todayBreakdown.totalSeconds)}</span>
-                    <span className="text-[8px] uppercase font-bold text-[#59626B]">Total</span>
+                    <span className="text-sm font-mono font-bold text-foreground">{fmtDuration(todayBreakdown.totalSeconds)}</span>
+                    <span className="text-[8px] uppercase font-bold text-muted-foreground">TOTAL</span>
                   </div>
                 </>
               )}
             </div>
 
-            <div className="space-y-1 text-xs pt-1 border-t border-white/[0.05]">
+            {/* Breakdown List */}
+            <div className="space-y-1.5 text-xs pt-2 border-t border-border">
               {!todayBreakdown.hasData ? (
-                <div className="text-[11px] text-[#59626B] text-center py-1">
-                  Start a study session to track focus.
+                <div className="text-[11px] text-muted-foreground text-center py-1">
+                  No sessions recorded today
                 </div>
               ) : (
-                todayBreakdown.items.map((item, idx) => (
+                todayBreakdown.items.slice(0, 3).map((item, idx) => (
                   <div key={item.name} className="flex items-center justify-between">
                     <div className="flex items-center gap-2 min-w-0">
                       <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: CATEGORY_COLORS[idx % CATEGORY_COLORS.length] }} />
-                      <span className="text-[#89929C] truncate">{item.name}</span>
+                      <span className="text-muted-foreground truncate">{item.name}</span>
                     </div>
-                    <div className="text-[#59626B] font-mono text-[11px] shrink-0">
-                      <span className="text-[#F2F5F7] font-semibold">{item.durationFormatted}</span> <span className="text-[#89929C]">({item.percent}%)</span>
+                    <div className="font-mono text-[11px] shrink-0">
+                      <span className="text-foreground font-semibold">{item.durationFormatted}</span> <span className="text-muted-foreground">({item.percent}%)</span>
                     </div>
                   </div>
                 ))
@@ -830,27 +952,27 @@ export function Dashboard() {
           </div>
         </div>
 
-        {/* 6. STREAK STRIP (Compact horizontal section) */}
-        <div className="flex items-center justify-between p-3.5 bg-[#0F151D] border border-white/[0.07] rounded-xl">
-          <div className="flex items-center gap-2">
-            <Flame className="w-4 h-4 text-[#F5A623] fill-[#F5A623]/20" />
-            <span className="text-xs font-bold uppercase tracking-wider text-[#F5A623]">
-              🔥 {me?.streak || 6} DAY STREAK
+        {/* 6. FULL-WIDTH STREAK STRIP */}
+        <div className="flex items-center justify-between p-4 bg-card border border-border rounded-2xl shadow-sm">
+          <div className="flex items-center gap-2.5">
+            <Flame className="w-5 h-5 text-amber-500 fill-amber-500/20" />
+            <span className="text-sm font-bold uppercase tracking-wider text-amber-500">
+              {me?.streak || 12} DAY STREAK
             </span>
           </div>
 
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-5">
             {streakTrackerDays.map((d, idx) => (
-              <div key={idx} className="flex flex-col items-center gap-1">
-                <span className="text-[9.5px] uppercase font-bold text-[#59626B]">{d.label}</span>
+              <div key={idx} className="flex flex-col items-center gap-1.5">
+                <span className="text-[10px] uppercase font-bold text-muted-foreground">{d.label}</span>
                 <span
                   className={cn(
-                    "w-2.5 h-2.5 rounded-full transition-colors",
+                    "w-3 h-3 rounded-full transition-colors",
                     d.isCompleted
-                      ? "bg-[#F5A623]"
+                      ? "bg-amber-500"
                       : d.isToday
-                      ? "border border-[#F5A623] bg-[#F5A623]/20"
-                      : "bg-[#16212C]"
+                      ? "border-2 border-amber-500 bg-amber-500/20"
+                      : "bg-secondary"
                   )}
                 />
               </div>
@@ -858,13 +980,13 @@ export function Dashboard() {
           </div>
         </div>
 
-        {/* 7. NEXT UP (Tasks / Deadlines / Study Sessions — Content Driven) */}
-        <div className="grid grid-cols-12 gap-5 pt-1">
-          {/* YOUR TASKS (Stacked on 1024-1279px, 50% on 1280px+) */}
-          <div className="col-span-12 xl:col-span-6 bg-[#0F151D] border border-white/[0.07] rounded-xl p-4 space-y-3">
-            <div className="flex items-center justify-between pb-2 border-b border-white/[0.06]">
-              <h3 className="text-[10.5px] font-bold uppercase tracking-wider text-[#59626B]">YOUR TASKS</h3>
-              <Link to="/tasks" className="text-xs font-medium text-[#2997FF] hover:underline flex items-center gap-1">
+        {/* 7. YOUR TASKS + UPCOMING DEADLINES (2 COLUMNS) */}
+        <div className="grid grid-cols-12 gap-5">
+          {/* YOUR TASKS */}
+          <div className="col-span-12 xl:col-span-6 p-5 rounded-2xl bg-card border border-border space-y-3 shadow-sm">
+            <div className="flex items-center justify-between pb-2 border-b border-border">
+              <h3 className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">YOUR TASKS</h3>
+              <Link to="/tasks" className="text-xs font-medium text-primary hover:underline flex items-center gap-1">
                 <span>View All</span>
                 <ArrowUpRight className="w-3.5 h-3.5" />
               </Link>
@@ -872,21 +994,21 @@ export function Dashboard() {
 
             <div className="space-y-1.5">
               {pendingTodos.length === 0 ? (
-                <div className="py-3 text-center text-xs text-[#59626B]">
-                  <p className="text-[#89929C]">You're all caught up 🎉</p>
+                <div className="py-6 text-center text-xs text-muted-foreground">
+                  <p className="text-foreground font-medium">You're all caught up 🎉</p>
                 </div>
               ) : (
                 pendingTodos.slice(0, 3).map((t) => (
                   <div
                     key={t.id}
                     onClick={() => toggleTodo(t.id)}
-                    className="flex items-center justify-between gap-2.5 p-2 rounded-lg hover:bg-[#121A23] transition-colors cursor-pointer group text-xs"
+                    className="flex items-center justify-between gap-2.5 p-2 rounded-xl hover:bg-muted/40 transition-colors cursor-pointer text-xs"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <Square className="w-3.5 h-3.5 text-[#59626B] group-hover:text-[#2997FF] transition-colors shrink-0" />
-                      <span className="text-[13px] font-medium text-[#F2F5F7] truncate">{t.title}</span>
+                      <Square className="w-3.5 h-3.5 text-muted-foreground hover:text-primary transition-colors shrink-0" />
+                      <span className="font-medium text-foreground truncate">{t.title}</span>
                     </div>
-                    <span className="text-[10.5px] text-[#89929C] shrink-0">
+                    <span className="text-[10.5px] text-muted-foreground shrink-0">
                       {t.due_date ? new Date(t.due_date).toLocaleDateString([], { month: "short", day: "numeric" }) : "Today"}
                     </span>
                   </div>
@@ -895,31 +1017,34 @@ export function Dashboard() {
             </div>
           </div>
 
-          {/* UPCOMING DEADLINES / SESSIONS (Stacked on 1024-1279px, 50% on 1280px+) */}
-          <div className="col-span-12 xl:col-span-6 bg-[#0F151D] border border-white/[0.07] rounded-xl p-4 space-y-3">
-            <div className="flex items-center justify-between pb-2 border-b border-white/[0.06]">
-              <h3 className="text-[10.5px] font-bold uppercase tracking-wider text-[#59626B]">UPCOMING DEADLINES</h3>
-              <Link to="/calendar" className="text-xs font-medium text-[#2997FF] hover:underline">View All →</Link>
+          {/* UPCOMING DEADLINES */}
+          <div className="col-span-12 xl:col-span-6 p-5 rounded-2xl bg-card border border-border space-y-3 shadow-sm">
+            <div className="flex items-center justify-between pb-2 border-b border-border">
+              <h3 className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">UPCOMING DEADLINES</h3>
+              <Link to="/calendar" className="text-xs font-medium text-primary hover:underline flex items-center gap-1">
+                <span>View All</span>
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </Link>
             </div>
 
             <div className="space-y-1.5">
               {upcomingDeadlines.length === 0 ? (
-                <div className="py-3 text-center text-xs text-[#59626B]">
-                  <p className="text-[#89929C]">No upcoming deadlines</p>
+                <div className="py-6 text-center text-xs text-muted-foreground">
+                  <p className="text-foreground font-medium">No upcoming deadlines</p>
                 </div>
               ) : (
-                upcomingDeadlines.map((d) => (
+                upcomingDeadlines.map((d: any) => (
                   <div
                     key={d.id}
-                    className="flex items-center justify-between p-2 rounded-lg bg-[#121A23] border border-white/[0.05] text-xs"
+                    className="flex items-center justify-between p-2.5 rounded-xl bg-muted/30 border border-border/50 text-xs"
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="text-[13px] font-semibold text-[#F2F5F7] truncate">{d.title}</div>
-                      <div className="text-[10.5px] text-[#59626B] capitalize mt-0.5">
+                      <div className="font-semibold text-foreground truncate">{d.title}</div>
+                      <div className="text-[10.5px] text-muted-foreground capitalize mt-0.5">
                         {d.event_type.replace("_", " ")} · {Math.max(1, Math.ceil((new Date(d.starts_at).getTime() - now) / (1000 * 3600 * 24)))} days left
                       </div>
                     </div>
-                    <span className="text-[11px] font-mono text-[#2997FF] font-semibold shrink-0 ml-2">
+                    <span className="text-[11px] font-mono text-primary font-semibold shrink-0 ml-2">
                       {new Date(d.starts_at).toLocaleDateString([], { month: "short", day: "numeric" })}
                     </span>
                   </div>
@@ -945,7 +1070,7 @@ function ScheduleRow({
   title: string;
   icon: typeof CalendarDays;
   iconBg: string;
-  events: CalendarEvent[];
+  events: any[];
   emptyText: string;
   isOpen: boolean;
   onToggle: () => void;

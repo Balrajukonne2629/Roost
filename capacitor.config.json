@@ -8,9 +8,12 @@
   },
   "plugins": {
     "SplashScreen": {
-      "launchShowDuration": 2000,
+      "launchShowDuration": 3000,
+      "launchAutoHide": false,
       "backgroundColor": "#0F172A",
-      "showSpinner": false
+      "showSpinner": false,
+      "androidSplashResourceName": "splash",
+      "androidScaleType": "CENTER_CROP"
     },
     "StatusBar": {
       "style": "DARK",

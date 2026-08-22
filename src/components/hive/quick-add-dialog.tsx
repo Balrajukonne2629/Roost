@@ -4,7 +4,7 @@ import { motion } from "framer-motion";
 import { toast } from "sonner";
 import {
   CheckSquare, FolderKanban, BookOpen, Megaphone, Link2, Github, Youtube,
-  FileText, StickyNote, Sparkles, X,
+  FileText, StickyNote, Sparkles, X, Calendar,
 } from "lucide-react";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -17,10 +17,13 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import { useProjects } from "@/lib/projects";
 import { useVault, detectKindFromUrl, type VaultKind } from "@/lib/vault";
+import { useCalendar, EVENT_TYPES, type EventType } from "@/lib/calendar";
+import { INDEX_TO_WEEKDAY } from "@/lib/calendar/recurrence";
 
 const kinds: { id: QuickAddKind; label: string; icon: typeof CheckSquare; hint: string; placeholder: string }[] = [
   { id: "task",         label: "Task",         icon: CheckSquare,  hint: "Something to get done", placeholder: "Finish DSA — Segment Trees…" },
   { id: "project",      label: "Project",      icon: FolderKanban, hint: "A shared piece of work", placeholder: "ML Mini Project — Sentiment classifier" },
+  { id: "event",        label: "Event",        icon: Calendar,     hint: "Schedule an event",    placeholder: "DSA Lab Exam, Team Sync…" },
   { id: "resource",     label: "Resource",     icon: BookOpen,     hint: "Note, link, or file",    placeholder: "Striver's SDE Sheet" },
   { id: "announcement", label: "Announcement", icon: Megaphone,    hint: "Tell the team",          placeholder: "DBMS mid-sem shifted to Friday" },
 ];
@@ -77,6 +80,7 @@ function QuickAddBody({
   const { user } = useAuth();
   const { createProject } = useProjects();
   const { addLink: addVaultLink } = useVault();
+  const { create: createCalendarEvent } = useCalendar();
 
   // Unified fields — the dialog reuses one input across kinds and only reveals
   // the extras that matter for the selected type.
@@ -85,6 +89,9 @@ function QuickAddBody({
   const [dueDate, setDueDate] = useState<string>("");
   const [priority, setPriority] = useState<Priority>("medium");
   const [scope, setScope] = useState<"personal" | "group">("personal");
+  const [eventType, setEventType] = useState<EventType>("study");
+  const [eventSubject, setEventSubject] = useState("");
+  const [eventRepeat, setEventRepeat] = useState<string>("none");
   const [pinned, setPinned] = useState(false);
   const [resourceKind, setResourceKind] = useState<ResourceKind>("note");
   const [url, setUrl] = useState("");
@@ -94,7 +101,8 @@ function QuickAddBody({
 
   const reset = () => {
     setTitle(""); setNotes(""); setDueDate(""); setPriority("medium");
-    setScope("personal"); setPinned(false); setResourceKind("note"); setUrl(""); setFolder("Notes");
+    setScope("personal"); setEventType("study"); setEventSubject(""); setEventRepeat("none");
+    setPinned(false); setResourceKind("note"); setUrl(""); setFolder("Notes");
   };
 
   const submit = async () => {
@@ -122,6 +130,30 @@ function QuickAddBody({
       });
       if (!p) return;
       toast.success("Project created", { description: t });
+    } else if (kind === "event") {
+      if (!user) { toast.error("Sign in to schedule events"); return; }
+      const startsAt = dueDate ? new Date(dueDate).toISOString() : new Date().toISOString();
+      const rule = eventRepeat === "none" ? null : (eventRepeat as any);
+      const ev = await createCalendarEvent({
+        title: t,
+        description: n ?? null,
+        event_type: eventType,
+        subject: eventSubject.trim() || null,
+        starts_at: startsAt,
+        ends_at: null,
+        color: EVENT_TYPES.find((x) => x.id === eventType)?.color || "#3b82f6",
+        location: null,
+        reminder_minutes: 15,
+        visibility: scope === "personal" ? "private" : "shared",
+        recurrence_rule: rule,
+        recurrence_interval: 1,
+        recurrence_days: rule === "weekly" ? [INDEX_TO_WEEKDAY[new Date(startsAt).getDay()]] : [],
+        recurrence_end_date: null,
+        recurrence_count: null,
+        recurrence_exceptions: [],
+      });
+      if (!ev) return;
+      toast.success(rule ? "Recurring series scheduled" : "Event scheduled", { description: t });
     } else if (kind === "resource") {
       if (!user) { toast.error("Sign in to add resources"); return; }
       const urlCheck = urlOrEmpty.safeParse(url);
@@ -230,6 +262,48 @@ function QuickAddBody({
           <div className="grid grid-cols-2 gap-2">
             <FieldDate label="Deadline" value={dueDate} onChange={setDueDate} />
             <div className="flex items-end text-[11px] text-muted-foreground pb-2">Members can be added from the project page.</div>
+          </div>
+        )}
+
+        {kind === "event" && (
+          <div className="space-y-2">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <FieldSelect
+                label="Event Type"
+                value={eventType}
+                onChange={(v) => setEventType(v as EventType)}
+                options={EVENT_TYPES.map((t) => [t.id, t.label] as [string, string])}
+              />
+              <FieldSelect
+                label="Visibility"
+                value={scope}
+                onChange={(v) => setScope(v as "personal" | "group")}
+                options={[["personal", "Private (Me only)"], ["group", "Shared (Team)"]]}
+              />
+              <FieldDate label="Event Date" value={dueDate} onChange={setDueDate} />
+              <FieldSelect
+                label="Repeat"
+                value={eventRepeat}
+                onChange={setEventRepeat}
+                options={[
+                  ["none", "Does not repeat"],
+                  ["daily", "Every day"],
+                  ["weekdays", "Every weekday"],
+                  ["weekly", "Every week"],
+                  ["monthly", "Every month"],
+                  ["yearly", "Every year"],
+                ]}
+              />
+            </div>
+            <div>
+              <div className="text-[10px] uppercase tracking-wider text-muted-foreground mb-1">Subject / Tag (Optional)</div>
+              <Input
+                value={eventSubject}
+                onChange={(e) => setEventSubject(e.target.value)}
+                placeholder="e.g. Machine Learning, Operating Systems"
+                className="h-8 text-[12.5px]"
+              />
+            </div>
           </div>
         )}
 

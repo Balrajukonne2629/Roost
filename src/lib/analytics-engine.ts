@@ -513,3 +513,457 @@ export function formatHumanHours(hours: number): string {
   if (m === 0) return `${h}h`;
   return `${h}h ${m}m`;
 }
+
+// ============================================================================
+// HIVE INTELLIGENCE ANALYTICS LAYER (PRD Section 6 / Hive Telemetry Contract)
+// Pure query functions. FACTS vs DERIVED vs INSIGHTS separation.
+// ============================================================================
+
+export type HiveTelemetryType = "fact" | "calculation" | "insight" | "recommendation";
+
+export interface HiveBasis {
+  rowCount: number;
+  source: string;
+  dateRange?: { start: string; end: string };
+  comparisonPoints?: number;
+  description: string;
+}
+
+export interface HiveQueryResult<T> {
+  type: HiveTelemetryType;
+  value: T;
+  basis: HiveBasis;
+  status: "ok" | "insufficient_data";
+}
+
+export interface StudyGoalInput {
+  id: string;
+  user_id: string;
+  goal_type: "weekly" | "monthly" | "activity";
+  name: string;
+  target_hours: number;
+  activity_name?: string | null;
+  activity_id?: string | null;
+  starts_at: string;
+  ends_at?: string | null;
+  status: "active" | "archived";
+}
+
+export interface TodoItemInput {
+  id: string;
+  creator_id?: string;
+  title: string;
+  priority: "low" | "medium" | "high";
+  status: "todo" | "in_progress" | "done";
+  due_date?: string | null;
+  activity_id?: string | null;
+  completed_at?: string | null;
+}
+
+export interface ActivityHoursSummary {
+  activityBreakdown: {
+    name: string;
+    hours: number;
+    seconds: number;
+    sessionCount: number;
+    percentage: number;
+  }[];
+  totalHours: number;
+  totalSeconds: number;
+  totalSessions: number;
+}
+
+/**
+ * 1. Query total hours per activity (all-time, this week, this month).
+ * Contract: type = "calculation".
+ */
+export function queryActivityHours(
+  userId: string,
+  sessions: StudySession[],
+  timeframe: "all_time" | "this_week" | "this_month" = "all_time",
+  nowMs: number = Date.now()
+): HiveQueryResult<ActivityHoursSummary> {
+  const dayMs = 24 * 3600 * 1000;
+  let rangeStart = 0;
+  let timeframeLabel = "all-time";
+
+  if (timeframe === "this_week") {
+    rangeStart = nowMs - 7 * dayMs;
+    timeframeLabel = "past 7 days";
+  } else if (timeframe === "this_month") {
+    rangeStart = nowMs - 30 * dayMs;
+    timeframeLabel = "past 30 days";
+  }
+
+  const matchingSessions = sessions.filter((s) => {
+    if (s.user_id !== userId) return false;
+    if (rangeStart > 0) {
+      const t = new Date(s.started_at).getTime();
+      return t >= rangeStart && t <= nowMs;
+    }
+    return true;
+  });
+
+  const byActivity = new Map<string, { name: string; seconds: number; count: number }>();
+  let totalSec = 0;
+
+  for (const s of matchingSessions) {
+    const fs = s.focus_seconds || 0;
+    totalSec += fs;
+    const canon = getCanonicalActivityName(s);
+    const key = normalizeActivityKey(canon);
+    const existing = byActivity.get(key) || { name: canon, seconds: 0, count: 0 };
+    existing.seconds += fs;
+    existing.count += 1;
+    byActivity.set(key, existing);
+  }
+
+  const breakdown = Array.from(byActivity.values())
+    .map((item) => ({
+      name: item.name,
+      hours: Number((item.seconds / 3600).toFixed(2)),
+      seconds: item.seconds,
+      sessionCount: item.count,
+      percentage: totalSec > 0 ? Math.round((item.seconds / totalSec) * 100) : 0,
+    }))
+    .sort((a, b) => b.seconds - a.seconds);
+
+  return {
+    type: "calculation",
+    status: matchingSessions.length > 0 ? "ok" : "insufficient_data",
+    value: {
+      activityBreakdown: breakdown,
+      totalHours: Number((totalSec / 3600).toFixed(2)),
+      totalSeconds: totalSec,
+      totalSessions: matchingSessions.length,
+    },
+    basis: {
+      rowCount: matchingSessions.length,
+      source: "study_sessions",
+      dateRange: rangeStart > 0 ? { start: new Date(rangeStart).toISOString(), end: new Date(nowMs).toISOString() } : undefined,
+      description: `Aggregated ${matchingSessions.length} study sessions for user ${userId} across ${timeframeLabel}.`,
+    },
+  };
+}
+
+export interface SubjectFocusExtremes {
+  mostFocused: { name: string; hours: number; sessionCount: number } | null;
+  leastFocused: { name: string; hours: number; sessionCount: number } | null;
+  spreadHours: number;
+  distinctSubjectsCount: number;
+}
+
+/**
+ * 2. Query least / most focused subject (by duration).
+ * Contract: Requires at least 2 distinct subjects to produce an "insight". Otherwise returns "calculation" with insufficient_data.
+ */
+export function querySubjectFocusExtremes(
+  userId: string,
+  sessions: StudySession[],
+  nowMs: number = Date.now()
+): HiveQueryResult<SubjectFocusExtremes> {
+  const summary = queryActivityHours(userId, sessions, "all_time", nowMs);
+  const items = summary.value.activityBreakdown;
+
+  if (items.length < 2) {
+    return {
+      type: "calculation",
+      status: "insufficient_data",
+      value: {
+        mostFocused: items[0] ? { name: items[0].name, hours: items[0].hours, sessionCount: items[0].sessionCount } : null,
+        leastFocused: items[0] ? { name: items[0].name, hours: items[0].hours, sessionCount: items[0].sessionCount } : null,
+        spreadHours: 0,
+        distinctSubjectsCount: items.length,
+      },
+      basis: {
+        rowCount: summary.basis.rowCount,
+        source: "study_sessions",
+        comparisonPoints: items.length,
+        description: `Subject focus extreme analysis requires at least 2 distinct subjects. Found ${items.length}.`,
+      },
+    };
+  }
+
+  const most = items[0];
+  const least = items[items.length - 1];
+  const spread = Number((most.hours - least.hours).toFixed(2));
+
+  return {
+    type: "insight",
+    status: "ok",
+    value: {
+      mostFocused: { name: most.name, hours: most.hours, sessionCount: most.sessionCount },
+      leastFocused: { name: least.name, hours: least.hours, sessionCount: least.sessionCount },
+      spreadHours: spread,
+      distinctSubjectsCount: items.length,
+    },
+    basis: {
+      rowCount: summary.basis.rowCount,
+      source: "study_sessions",
+      comparisonPoints: items.length,
+      description: `Compared ${items.length} distinct subjects. Most focused is ${most.name} (${most.hours}h), least is ${least.name} (${least.hours}h).`,
+    },
+  };
+}
+
+export interface WeekOverWeekConsistency {
+  currentWeekHours: number;
+  previousWeekHours: number;
+  currentWeekSessions: number;
+  previousWeekSessions: number;
+  durationDeltaHours: number;
+  durationDeltaPercent: number;
+  sessionCountDelta: number;
+  velocityTrend: "increasing" | "decreasing" | "stable";
+}
+
+/**
+ * 3. Query week-over-week consistency (session count + duration delta).
+ * Contract: Requires data in 2 distinct week comparison windows to emit an "insight".
+ */
+export function queryWeekOverWeekConsistency(
+  userId: string,
+  sessions: StudySession[],
+  nowMs: number = Date.now()
+): HiveQueryResult<WeekOverWeekConsistency> {
+  const dayMs = 24 * 3600 * 1000;
+  const currentWeekStart = nowMs - 7 * dayMs;
+  const previousWeekStart = nowMs - 14 * dayMs;
+
+  const currentWeekSessions = sessions.filter((s) => {
+    if (s.user_id !== userId) return false;
+    const t = new Date(s.started_at).getTime();
+    return t >= currentWeekStart && t <= nowMs;
+  });
+
+  const prevWeekSessions = sessions.filter((s) => {
+    if (s.user_id !== userId) return false;
+    const t = new Date(s.started_at).getTime();
+    return t >= previousWeekStart && t < currentWeekStart;
+  });
+
+  const totalEvaluated = currentWeekSessions.length + prevWeekSessions.length;
+
+  const curSec = currentWeekSessions.reduce((sum, s) => sum + (s.focus_seconds || 0), 0);
+  const prevSec = prevWeekSessions.reduce((sum, s) => sum + (s.focus_seconds || 0), 0);
+
+  const curHours = Number((curSec / 3600).toFixed(2));
+  const prevHours = Number((prevSec / 3600).toFixed(2));
+  const deltaHours = Number((curHours - prevHours).toFixed(2));
+  const sessionDelta = currentWeekSessions.length - prevWeekSessions.length;
+
+  let deltaPct = 0;
+  if (prevHours > 0) {
+    deltaPct = Math.round(((curHours - prevHours) / prevHours) * 100);
+  } else if (curHours > 0) {
+    deltaPct = 100;
+  }
+
+  let trend: "increasing" | "decreasing" | "stable" = "stable";
+  if (deltaHours > 0.5) trend = "increasing";
+  else if (deltaHours < -0.5) trend = "decreasing";
+
+  const hasBothDataPoints = currentWeekSessions.length > 0 && prevWeekSessions.length > 0;
+
+  return {
+    type: hasBothDataPoints ? "insight" : "calculation",
+    status: totalEvaluated >= 2 ? "ok" : "insufficient_data",
+    value: {
+      currentWeekHours: curHours,
+      previousWeekHours: prevHours,
+      currentWeekSessions: currentWeekSessions.length,
+      previousWeekSessions: prevWeekSessions.length,
+      durationDeltaHours: deltaHours,
+      durationDeltaPercent: deltaPct,
+      sessionCountDelta: sessionDelta,
+      velocityTrend: trend,
+    },
+    basis: {
+      rowCount: totalEvaluated,
+      source: "study_sessions",
+      comparisonPoints: (currentWeekSessions.length > 0 ? 1 : 0) + (prevWeekSessions.length > 0 ? 1 : 0),
+      dateRange: { start: new Date(previousWeekStart).toISOString(), end: new Date(nowMs).toISOString() },
+      description: `Evaluated current 7d (${curHours}h, ${currentWeekSessions.length} sessions) vs prior 7d (${prevHours}h, ${prevWeekSessions.length} sessions).`,
+    },
+  };
+}
+
+export interface GoalProgressItem {
+  goalId: string;
+  name: string;
+  goalType: string;
+  targetHours: number;
+  actualHours: number;
+  progressPercent: number;
+  remainingHours: number;
+  isCompleted: boolean;
+}
+
+export interface GoalProgressSummary {
+  goals: GoalProgressItem[];
+  totalActiveGoals: number;
+  completedGoalsCount: number;
+}
+
+/**
+ * 4. Query goal progress (actual vs target, using existing study_goals).
+ * Contract: type = "calculation".
+ */
+export function queryGoalProgress(
+  userId: string,
+  goals: StudyGoalInput[],
+  sessions: StudySession[],
+  nowMs: number = Date.now()
+): HiveQueryResult<GoalProgressSummary> {
+  const activeGoals = goals.filter((g) => g.user_id === userId && g.status === "active");
+  const dayMs = 24 * 3600 * 1000;
+
+  const results: GoalProgressItem[] = activeGoals.map((g) => {
+    let windowStart = new Date(g.starts_at).getTime();
+    if (g.goal_type === "weekly") {
+      windowStart = Math.max(windowStart, nowMs - 7 * dayMs);
+    } else if (g.goal_type === "monthly") {
+      windowStart = Math.max(windowStart, nowMs - 30 * dayMs);
+    }
+
+    const matching = sessions.filter((s) => {
+      if (s.user_id !== userId) return false;
+      const t = new Date(s.started_at).getTime();
+      if (t < windowStart || t > nowMs) return false;
+
+      if (g.goal_type === "activity") {
+        if (g.activity_id && s.activity_id) {
+          return g.activity_id === s.activity_id;
+        }
+        const gName = g.activity_name || g.name;
+        return isEquivalentActivity(getCanonicalActivityName(s), gName);
+      }
+      return true;
+    });
+
+    const actualSec = matching.reduce((sum, s) => sum + (s.focus_seconds || 0), 0);
+    const actualH = Number((actualSec / 3600).toFixed(2));
+    const targetH = Number(g.target_hours);
+    const percent = targetH > 0 ? Math.min(100, Math.round((actualH / targetH) * 100)) : 0;
+    const remaining = Math.max(0, Number((targetH - actualH).toFixed(2)));
+
+    return {
+      goalId: g.id,
+      name: g.name,
+      goalType: g.goal_type,
+      targetHours: targetH,
+      actualHours: actualH,
+      progressPercent: percent,
+      remainingHours: remaining,
+      isCompleted: actualH >= targetH,
+    };
+  });
+
+  const completedCount = results.filter((r) => r.isCompleted).length;
+
+  return {
+    type: "calculation",
+    status: activeGoals.length > 0 ? "ok" : "insufficient_data",
+    value: {
+      goals: results,
+      totalActiveGoals: activeGoals.length,
+      completedGoalsCount: completedCount,
+    },
+    basis: {
+      rowCount: activeGoals.length + sessions.length,
+      source: "study_goals UNION study_sessions",
+      description: `Evaluated ${activeGoals.length} active goals against ${sessions.length} recorded sessions for user ${userId}.`,
+    },
+  };
+}
+
+export interface PendingTaskSummary {
+  totalPending: number;
+  highPriorityCount: number;
+  mediumPriorityCount: number;
+  lowPriorityCount: number;
+  overdueCount: number;
+  dueSoonCount: number; // due within 72h
+  tasks: {
+    id: string;
+    title: string;
+    priority: "high" | "medium" | "low";
+    dueDate: string | null;
+    isOverdue: boolean;
+  }[];
+}
+
+/**
+ * 5. Query pending task summary.
+ * Contract: type = "fact".
+ */
+export function queryPendingTaskSummary(
+  userId: string,
+  todos: TodoItemInput[],
+  nowMs: number = Date.now()
+): HiveQueryResult<PendingTaskSummary> {
+  const pending = todos.filter((t) => {
+    if (t.status === "done") return false;
+    if (t.creator_id && t.creator_id !== userId) return false;
+    return true;
+  });
+
+  const priorityOrder = { high: 1, medium: 2, low: 3 };
+  let highCount = 0;
+  let medCount = 0;
+  let lowCount = 0;
+  let overdueCount = 0;
+  let dueSoonCount = 0;
+
+  const taskList = pending.map((t) => {
+    if (t.priority === "high") highCount++;
+    else if (t.priority === "medium") medCount++;
+    else lowCount++;
+
+    let isOverdue = false;
+    if (t.due_date) {
+      const dueTime = new Date(t.due_date).getTime();
+      if (dueTime < nowMs) {
+        overdueCount++;
+        isOverdue = true;
+      } else if (dueTime - nowMs <= 72 * 3600 * 1000) {
+        dueSoonCount++;
+      }
+    }
+
+    return {
+      id: t.id,
+      title: t.title,
+      priority: t.priority,
+      dueDate: t.due_date ?? null,
+      isOverdue,
+    };
+  }).sort((a, b) => {
+    const pDiff = (priorityOrder[a.priority] || 3) - (priorityOrder[b.priority] || 3);
+    if (pDiff !== 0) return pDiff;
+    if (a.dueDate && b.dueDate) return a.dueDate.localeCompare(b.dueDate);
+    if (a.dueDate) return -1;
+    if (b.dueDate) return 1;
+    return a.title.localeCompare(b.title);
+  });
+
+  return {
+    type: "fact",
+    status: pending.length > 0 ? "ok" : "insufficient_data",
+    value: {
+      totalPending: pending.length,
+      highPriorityCount: highCount,
+      mediumPriorityCount: medCount,
+      lowPriorityCount: lowCount,
+      overdueCount,
+      dueSoonCount,
+      tasks: taskList,
+    },
+    basis: {
+      rowCount: pending.length,
+      source: "todos",
+      description: `Filtered ${pending.length} pending tasks for user ${userId}.`,
+    },
+  };
+}
+

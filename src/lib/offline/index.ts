@@ -18,6 +18,5 @@ export * from "./offline-calendar-cache";
 export * from "./offline-resource-storage.interface";
 export * from "./offline-resource-manager";
 export * from "./offline-activity-cache";
-export * from "./offline-presence-cache";
 export * from "./offline-notification-cache";
 export * from "./device-identity";

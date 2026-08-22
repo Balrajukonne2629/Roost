@@ -41,6 +41,7 @@ export default defineConfig((env) => {
       resolve: {
         alias: {
           "@": path.resolve(__dirname, "./src"),
+          "@assets": path.resolve(__dirname, "./assets"),
           "#tanstack-start-entry": path.resolve(__dirname, "./src/start.ts"),
           "#tanstack-router-entry": path.resolve(__dirname, "./src/router.tsx"),
           "#tanstack-start-plugin-adapters": path.resolve(

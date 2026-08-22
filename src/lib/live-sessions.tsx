@@ -8,6 +8,10 @@ import { saveOfflineStudySession } from "@/lib/offline/offline-sessions-cache";
 import { studySessionsRepository as ssRepo, type StudySessionRow } from "@/lib/repositories/study-sessions.repository";
 import { calculateIndividualStreak, calculateTeamStreak, calculateTodayFocusSeconds } from "@/lib/analytics-engine";
 import { cleanActivityDisplayName, normalizeActivityKey } from "@/lib/activity-normalization";
+import { roostWidgetBridge } from "@/lib/services/roost-widget-bridge";
+import { timerNotificationService } from "@/lib/services/timer-notification.service";
+import { notificationService } from "@/lib/services/notification.service";
+import { platformNotificationScheduler } from "@/lib/services/platform-notification-scheduler";
 
 export type LiveStatus = "studying" | "break" | "coding" | "reading" | "online" | "offline" | "paused";
 
@@ -55,7 +59,14 @@ interface Ctx {
     break_seconds: number;
     notes?: string | null;
     activity_id?: string | null;
+    checkpoint_seconds?: number | null;
+    pause_count?: number | null;
+    session_outcome?: string | null;
   }) => Promise<void>;
+  startTimer: (subject: string, activityId?: string | null, notes?: string | null) => Promise<void>;
+  pauseTimer: () => Promise<void>;
+  resumeTimer: () => Promise<void>;
+  stopTimer: () => Promise<void>;
 }
 
 const LiveCtx = createContext<Ctx | null>(null);
@@ -105,20 +116,13 @@ export function LiveSessionsProvider({ children }: { children: ReactNode }) {
       .on("postgres_changes", { event: "*", schema: "public", table: "study_sessions" }, (payload) => {
         console.log("[STUDY_TIMER_TRACE] Step 14: Global Realtime event received for study_sessions", payload);
         setStudySessions((prev) => applyChange(prev, payload, "id"));
-        supabase.from("live_sessions").select("*").then(({ data }) => {
-          if (data) setSessions(data as unknown as LiveSessionRow[]);
-        });
       })
       .subscribe();
 
     const unsubRepo = ssRepo.subscribe(() => {
       console.log("[STUDY_TIMER_TRACE] Step 13 -> Global repository listener fired in LiveSessionsProvider");
-      Promise.all([
-        supabase.from("live_sessions").select("*"),
-        supabase.from("study_sessions").select("*"),
-      ]).then(([s, ss]) => {
-        if (s.data) setSessions(s.data as unknown as LiveSessionRow[]);
-        if (ss.data) setStudySessions(ss.data as unknown as StudySessionRow[]);
+      supabase.from("study_sessions").select("*").then(({ data }) => {
+        if (data) setStudySessions(data as unknown as StudySessionRow[]);
       });
     });
 
@@ -163,24 +167,25 @@ export function LiveSessionsProvider({ children }: { children: ReactNode }) {
   }, [user]);
 
   const updateMine = useCallback(async (patch: Partial<Omit<LiveSessionRow, "user_id" | "updated_at">>) => {
-    const id = meIdRef.current;
+    const id = meIdRef.current || user?.id;
     if (!id) return;
+    const nowIso = new Date().toISOString();
     // Optimistically update local session state
     setSessions((prev) => {
       const idx = prev.findIndex((s) => s.user_id === id);
       if (idx === -1) return prev;
       const next = prev.slice();
-      next[idx] = { ...next[idx], ...patch, updated_at: new Date().toISOString() };
+      next[idx] = { ...next[idx], ...patch, updated_at: nowIso };
       return next;
     });
     try {
       if (networkStatusService.isOnline) {
-        await supabase.from("live_sessions").update(patch).eq("user_id", id);
+        await supabase.from("live_sessions").update({ ...patch, updated_at: nowIso }).eq("user_id", id);
       }
     } catch {
       // Offline fallback: state already updated locally
     }
-  }, []);
+  }, [user?.id]);
 
   const logStudySession = useCallback(async (payload: {
     subject: string;
@@ -190,14 +195,32 @@ export function LiveSessionsProvider({ children }: { children: ReactNode }) {
     break_seconds: number;
     notes?: string | null;
     activity_id?: string | null;
+    checkpoint_seconds?: number | null;
+    pause_count?: number | null;
+    session_outcome?: string | null;
   }) => {
     console.log("[STUDY_TIMER_TRACE] Step 4: logStudySession() entered", payload);
-    const id = meIdRef.current;
+    const id = meIdRef.current || user?.id;
     if (!id) {
-      console.warn("[STUDY_TIMER_TRACE] Step 4 ERROR: meIdRef.current is null");
-      return;
+      console.error("[STUDY_TIMER_TRACE] Step 4 CRITICAL: No authenticated user ID available to persist session!");
+      throw new Error("Cannot persist study session: No authenticated user ID");
     }
-    const { activity_id, subject, ...rest } = payload;
+
+    // Refresh JWT session proactively before writing to DB if close to expiry (prevents RLS 42501 on 2.4h sessions)
+    try {
+      const { data: authSessionData } = await supabase.auth.getSession();
+      if (authSessionData?.session?.expires_at) {
+        const expiresAtSec = authSessionData.session.expires_at;
+        const nowSec = Math.floor(Date.now() / 1000);
+        if (expiresAtSec - nowSec < 120) {
+          await supabase.auth.refreshSession();
+        }
+      }
+    } catch (authErr) {
+      console.warn("[STUDY_TIMER_TRACE] Auth session refresh pre-check failed, continuing write flow:", authErr);
+    }
+
+    const { activity_id, subject, checkpoint_seconds, pause_count, session_outcome, ...rest } = payload;
     let finalActivityId = activity_id ?? null;
     let finalSubject = cleanActivityDisplayName(subject);
 
@@ -240,6 +263,9 @@ export function LiveSessionsProvider({ children }: { children: ReactNode }) {
       subject: finalSubject || "Untagged",
       ...rest,
       activity_id: finalActivityId,
+      checkpoint_seconds: checkpoint_seconds ?? null,
+      pause_count: pause_count ?? null,
+      session_outcome: session_outcome ?? null,
     };
     console.log("[STUDY_TIMER_TRACE] Step 5: Session payload constructed", sessionPayload);
 
@@ -248,12 +274,15 @@ export function LiveSessionsProvider({ children }: { children: ReactNode }) {
       try {
         const createdRow = await ssRepo.create(sessionPayload);
         console.log("[STUDY_TIMER_TRACE] Step 6 SUCCESS: studySessionsRepository.create() returned", createdRow);
+        if (finalActivityId) {
+          await supabase.from("study_activities").update({ last_used_at: new Date().toISOString() }).eq("id", finalActivityId);
+        }
       } catch (err: any) {
-        console.error("[STUDY_TIMER_TRACE] Step 6 EXCEPTION: studySessionsRepository.create() threw error!", err);
-        throw err;
-      }
-      if (finalActivityId) {
-        await supabase.from("study_activities").update({ last_used_at: new Date().toISOString() }).eq("id", finalActivityId);
+        console.warn("[STUDY_TIMER_TRACE] Step 6 NETWORK FALLBACK: ssRepo.create() failed, persisting to offline queue", err);
+        const localId = `local-session-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`;
+        const localSession = { id: localId, created_at: new Date().toISOString(), ...sessionPayload };
+        saveOfflineStudySession(localSession);
+        syncQueueManager.enqueue("study_session", "create", sessionPayload as Record<string, unknown>);
       }
     } else {
       console.log("[STUDY_TIMER_TRACE] Step 6 (Offline Mode): Saving to offline cache & sync queue");
@@ -263,7 +292,7 @@ export function LiveSessionsProvider({ children }: { children: ReactNode }) {
       saveOfflineStudySession(localSession);
       syncQueueManager.enqueue("study_session", "create", sessionPayload as Record<string, unknown>);
     }
-  }, []);
+  }, [user?.id]);
 
   const members = useMemo<Member[]>(() => {
     const byUser: Record<string, LiveSessionRow> = {};
@@ -279,8 +308,9 @@ export function LiveSessionsProvider({ children }: { children: ReactNode }) {
 
     return profiles.map((p) => {
       const s = byUser[p.id];
-      const online = onlineIds.has(p.id);
-      const rawStatus = (s?.status ?? "offline") as LiveStatus;
+      const isCurrentMember = p.id === user?.id;
+      const online = onlineIds.has(p.id) || isCurrentMember;
+      const rawStatus = (s?.status ?? (isCurrentMember ? "online" : "offline")) as LiveStatus;
       const status: LiveStatus = online ? rawStatus : "offline";
       return {
         user_id: p.id,
@@ -353,8 +383,210 @@ export function LiveSessionsProvider({ children }: { children: ReactNode }) {
   const me = members.find((m) => m.user_id === user?.id) ?? null;
   const session = user ? sessions.find((s) => s.user_id === user.id) ?? null : null;
 
+  // Synchronize active study session state & credentials with Roost native widgets
+  useEffect(() => {
+    if (!user) {
+      void roostWidgetBridge.syncCredentials(null, null);
+      void roostWidgetBridge.syncSession("offline", "—", null, null, 0);
+      return;
+    }
+
+    void roostWidgetBridge.syncCredentials(user.id, user.user_metadata?.full_name || null);
+
+    let accumulatedBreakSec = 0;
+    if (typeof window !== "undefined") {
+      try {
+        const val = localStorage.getItem(`roost_break_sec_${user.id}`);
+        accumulatedBreakSec = val ? parseInt(val, 10) || 0 : 0;
+      } catch {}
+    }
+
+    const currentStatus = session?.status || "online";
+    const currentSubject = session?.subject || "—";
+    const sessionStart = session?.session_start || null;
+    const breakStart = session?.break_start || null;
+
+    void roostWidgetBridge.syncSession(
+      currentStatus,
+      currentSubject,
+      sessionStart,
+      breakStart,
+      accumulatedBreakSec
+    );
+  }, [user, session]);
+
+  const startTimer = useCallback(async (newSubject: string, activityId?: string | null, newNotes?: string | null) => {
+    const id = meIdRef.current || user?.id;
+    if (!id) return;
+    const cleanSub = cleanActivityDisplayName(newSubject) || "Study Session";
+    const sessionStart = new Date().toISOString();
+    if (typeof window !== "undefined") {
+      try {
+        localStorage.setItem(`roost_break_sec_${id}`, "0");
+        localStorage.setItem(`roost_session_start_${id}`, sessionStart);
+      } catch {}
+    }
+    await updateMine({
+      status: "studying",
+      subject: cleanSub,
+      session_start: sessionStart,
+      break_start: null,
+      notes: newNotes?.trim() || null,
+    });
+    void timerNotificationService.startSession(cleanSub, 0);
+  }, [updateMine, user?.id]);
+
+  const pauseTimer = useCallback(async () => {
+    const current = session?.status;
+    if (current !== "studying" && current !== "coding" && current !== "reading") return;
+    const id = meIdRef.current || user?.id;
+    if (id && session?.session_start && typeof window !== "undefined") {
+      try {
+        const stored = parseInt(localStorage.getItem(`roost_pause_count_${id}_${session.session_start}`) || "0", 10) || 0;
+        localStorage.setItem(`roost_pause_count_${id}_${session.session_start}`, String(stored + 1));
+      } catch {}
+    }
+    await updateMine({
+      status: "paused",
+      break_start: new Date().toISOString(),
+    });
+    void timerNotificationService.updateSession("paused", session?.subject || "Study Session", 0);
+  }, [session, updateMine, user?.id]);
+
+  const resumeTimer = useCallback(async () => {
+    const id = meIdRef.current || user?.id;
+    if (session?.break_start && id && typeof window !== "undefined") {
+      const elapsedBreakSec = Math.floor((Date.now() - new Date(session.break_start).getTime()) / 1000);
+      try {
+        const currentBreak = parseInt(localStorage.getItem(`roost_break_sec_${id}`) || "0", 10) || 0;
+        localStorage.setItem(`roost_break_sec_${id}`, String(currentBreak + Math.max(0, elapsedBreakSec)));
+      } catch {}
+    }
+    await updateMine({
+      status: "studying",
+      break_start: null,
+    });
+    void timerNotificationService.updateSession("running", session?.subject || "Study Session", 0);
+  }, [session, updateMine, user?.id]);
+
+  const isStoppingTimerRef = useRef(false);
+
+  const stopTimer = useCallback(async () => {
+    if (isStoppingTimerRef.current) return;
+    isStoppingTimerRef.current = true;
+    try {
+      const id = meIdRef.current || user?.id || session?.user_id;
+      const rawSession = session;
+      let startedAt = rawSession?.session_start ? new Date(rawSession.session_start).getTime() : null;
+      
+      // Fallback to local storage session start if session state was temporarily null
+      if (!startedAt && id && typeof window !== "undefined") {
+        const storedStart = localStorage.getItem(`roost_session_start_${id}`);
+        if (storedStart) startedAt = new Date(storedStart).getTime();
+      }
+
+      if (startedAt) {
+        if (!id) {
+          console.error("[stopTimer] Cannot persist session: No user authenticated");
+          return;
+        }
+        let accumulatedBreakSec = 0;
+        if (typeof window !== "undefined") {
+          try {
+            accumulatedBreakSec = parseInt(localStorage.getItem(`roost_break_sec_${id}`) || "0", 10) || 0;
+          } catch {}
+        }
+        if (rawSession?.break_start) {
+          accumulatedBreakSec += Math.floor((Date.now() - new Date(rawSession.break_start).getTime()) / 1000);
+        }
+        const totalSeconds = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
+        const focusSeconds = Math.max(0, totalSeconds - accumulatedBreakSec);
+        const focusHours = focusSeconds / 3600;
+        const base = Number(me?.today_hours ?? 0);
+
+        let pauseCount = 0;
+        if (rawSession?.session_start && typeof window !== "undefined") {
+          try {
+            pauseCount = parseInt(localStorage.getItem(`roost_pause_count_${id}_${rawSession.session_start}`) || "0", 10) || 0;
+          } catch {}
+        }
+
+        const sessionSubject = (rawSession?.subject && rawSession.subject !== "—" ? rawSession.subject : null) || "Study Session";
+        const immutableSnapshot = {
+          subject: sessionSubject,
+          started_at: new Date(startedAt).toISOString(),
+          ended_at: new Date().toISOString(),
+          focus_seconds: focusSeconds,
+          break_seconds: accumulatedBreakSec,
+          notes: rawSession?.notes || null,
+          pause_count: pauseCount,
+          session_outcome: "completed",
+        };
+
+        // 1. Authoritative persistence FIRST
+        await logStudySession(immutableSnapshot);
+
+        // 2. Clear active live session state AFTER persistence confirmed
+        await updateMine({
+          status: "online",
+          subject: "—",
+          session_start: null,
+          break_start: null,
+          today_hours: Number((base + focusHours).toFixed(4)),
+          notes: null,
+        });
+
+        // 3. Complete notification and dispatch in-app notification
+        await timerNotificationService.completeSession(immutableSnapshot.subject, focusSeconds);
+
+        const focusMins = Math.round(focusSeconds / 60);
+        notificationService.dispatchNotification({
+          type: "study_completed",
+          title: "Study Session Completed 🎉",
+          description: `You completed ${focusMins}m of focus on ${immutableSnapshot.subject}.`,
+          user_id: id,
+          entity_type: "study_goal",
+        });
+
+        if (typeof window !== "undefined" && id) {
+          try {
+            localStorage.removeItem(`roost_session_start_${id}`);
+            localStorage.removeItem(`roost_break_sec_${id}`);
+            if (rawSession?.session_start) {
+              localStorage.removeItem(`roost_pause_count_${id}_${rawSession.session_start}`);
+              localStorage.removeItem(`roost_checkpoint_${id}_${rawSession.session_start}_sec`);
+              localStorage.removeItem(`roost_checkpoint_${id}_${rawSession.session_start}_fired`);
+            }
+          } catch {}
+        }
+      } else {
+        await updateMine({ status: "online", subject: "—", session_start: null, break_start: null });
+        await timerNotificationService.dismiss();
+      }
+    } finally {
+      isStoppingTimerRef.current = false;
+    }
+  }, [me?.today_hours, session, updateMine, logStudySession, user?.id]);
+
+  // Global notification action listeners (works across all routes & background)
+  useEffect(() => {
+    timerNotificationService.setActionHandler((action) => {
+      if (action === "pause") {
+        void pauseTimer();
+      } else if (action === "resume") {
+        void resumeTimer();
+      } else if (action === "stop") {
+        void stopTimer();
+      }
+    });
+  }, [pauseTimer, resumeTimer, stopTimer]);
+
   return (
-    <LiveCtx.Provider value={{ members, me, session, ready, teamStreak, updateMine, logStudySession }}>
+    <LiveCtx.Provider value={{
+      members, me, session, ready, teamStreak,
+      updateMine, logStudySession,
+      startTimer, pauseTimer, resumeTimer, stopTimer,
+    }}>
       {children}
     </LiveCtx.Provider>
   );
@@ -368,6 +600,10 @@ const FALLBACK_LIVE: Ctx = {
   teamStreak: 0,
   updateMine: async () => {},
   logStudySession: async () => {},
+  startTimer: async () => {},
+  pauseTimer: async () => {},
+  resumeTimer: async () => {},
+  stopTimer: async () => {},
 };
 
 export function useLiveSessions(): Ctx {
@@ -387,6 +623,16 @@ function applyChange<T extends Record<string, any>>(prev: T[], payload: any, key
   const row = payload.new as T;
   const idx = prev.findIndex((r) => r[keyField] === row[keyField]);
   if (idx === -1) return [...prev, row];
+
+  // Protect against stale incoming changes overwriting newer local updates
+  if (row.updated_at && prev[idx].updated_at) {
+    const remoteTime = new Date(row.updated_at).getTime();
+    const localTime = new Date(prev[idx].updated_at).getTime();
+    if (remoteTime < localTime) {
+      return prev; // Ignore older incoming remote change
+    }
+  }
+
   const next = prev.slice();
   next[idx] = row;
   return next;

@@ -4,7 +4,7 @@ import { type ReactNode } from "react";
 // Shared across Quick Add dialog and other UI surfaces.
 export type Priority = "low" | "medium" | "high";
 export type ResourceKind = "file" | "drive" | "github" | "youtube" | "note";
-export type QuickAddKind = "task" | "project" | "resource" | "announcement";
+export type QuickAddKind = "task" | "project" | "resource" | "announcement" | "event";
 
 // ── HiveStoreProvider ──────────────────────────────────────────────────────
 // Thin passthrough kept so app-shell's provider tree compiles without changes.

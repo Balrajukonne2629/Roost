@@ -10,6 +10,16 @@ import { Capacitor } from "@capacitor/core";
 import type { ITimerNotificationProvider, TimerStatus } from "./timer-notification-provider.interface";
 import { WebTimerNotificationProvider } from "./web-timer-notification.provider";
 import { CapacitorTimerNotificationProvider } from "./capacitor-timer-notification.provider";
+import { desktopNotificationsService } from "./desktop-notifications.service";
+
+function formatDuration(totalSec: number): string {
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
+  const h = Math.floor(m / 60);
+  const remM = m % 60;
+  if (h > 0) return `${h}h ${remM}m ${s}s`;
+  return `${remM}m ${s}s`;
+}
 
 export class TimerNotificationService {
   private provider: ITimerNotificationProvider;
@@ -78,6 +88,11 @@ export class TimerNotificationService {
   public async completeSession(sessionName: string, focusSeconds: number): Promise<void> {
     if (!this.isEnabled) return;
     try {
+      if (desktopNotificationsService.isDesktop()) {
+        const title = "Roost · Session Completed 🎉";
+        const body = `Great job! You logged ${formatDuration(focusSeconds)} of focus in ${sessionName || "Study Session"}.`;
+        await desktopNotificationsService.showNotification(title, body);
+      }
       await this.provider.notifyCompleted(sessionName, focusSeconds);
     } catch {
       // Ignored

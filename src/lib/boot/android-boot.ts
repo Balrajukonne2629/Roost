@@ -32,26 +32,13 @@ export function initializeAndroidPlatform(): void {
 
     // Add App State Listeners if Capacitor App plugin is loaded
     if (capacitor.Plugins?.App) {
+      // App state listener for background resume sync
       capacitor.Plugins.App.addListener("appStateChange", (state: { isActive: boolean }) => {
         if (state.isActive) {
           console.log("[Roost Android Boot] App resumed from background. Triggering SyncEngine queue check...");
           syncEngine.processQueue();
         } else {
           console.log("[Roost Android Boot] App entering background...");
-        }
-      });
-
-      // Handle native Android deep links (appUrlOpen)
-      capacitor.Plugins.App.addListener("appUrlOpen", (event: { url: string }) => {
-        console.log("[Roost Android Boot] App URL opened:", event.url);
-        try {
-          const urlObj = new URL(event.url);
-          const pathname = urlObj.pathname + urlObj.search + urlObj.hash;
-          if (pathname) {
-            window.location.href = pathname;
-          }
-        } catch {
-          // Ignore invalid URL
         }
       });
     }

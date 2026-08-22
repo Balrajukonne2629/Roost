@@ -11,12 +11,11 @@ import { tasksRepository, type TaskRow } from "@/lib/repositories/tasks.reposito
 import { calendarEventsRepository, type CalendarEventRow } from "@/lib/repositories/calendar-events.repository";
 import { vaultResourcesRepository } from "@/lib/repositories/vault-resources.repository";
 import { notificationRepository, type NotificationItem } from "@/lib/repositories/notification.repository";
-import { offlinePresenceCache } from "@/lib/offline/offline-presence-cache";
 import { activityRepository, type ActivityItem } from "@/lib/repositories/activity.repository";
 import { studySessionsRepository, type StudySessionRow } from "@/lib/repositories/study-sessions.repository";
 import { networkStatusService } from "@/lib/offline/use-network-status";
+import { supabase } from "@/integrations/supabase/client";
 import type { VaultItem } from "@/lib/vault";
-import type { MemberPresence } from "@/lib/repositories/presence.repository";
 
 export type SearchEntityType =
   | "task"
@@ -95,17 +94,18 @@ export class UniversalSearchService {
 
     const results: SearchResultItem[] = [];
 
-    // Parallel retrieval from repositories
-    const [tasks, events, sessions, vaultItems, notifs, activities] = await Promise.all([
+    // Parallel retrieval from repositories and authoritative tables
+    const [tasks, events, sessions, vaultItems, notifs, activities, profilesResult] = await Promise.all([
       tasksRepository.getAll().catch(() => []),
       calendarEventsRepository.getAll().catch(() => []),
       studySessionsRepository.getAll().catch(() => []),
       vaultResourcesRepository.getAll().catch(() => []),
       notificationRepository.getAll().catch(() => []),
       activityRepository.getAll().catch(() => []),
+      supabase.from("profiles").select("id, full_name, department").then((res) => res, () => ({ data: [] })),
     ]);
 
-    const members: MemberPresence[] = offlinePresenceCache.getSnapshot();
+    const profiles = (profilesResult as any)?.data || [];
 
     // 1. Tasks
     (tasks as TaskRow[]).forEach((t) => {
@@ -192,17 +192,18 @@ export class UniversalSearchService {
       }
     });
 
-    // 6. Team Members
-    (members as MemberPresence[]).forEach((m) => {
-      const score = calculateScore(q, m.user_name, m.current_subject || m.status);
+    // 6. Team Members (from authoritative profiles)
+    profiles.forEach((p: any) => {
+      const name = p.full_name || "Workspace Member";
+      const dept = p.department || "Academic Member";
+      const score = calculateScore(q, name, dept);
       if (score > 0) {
         results.push({
-          id: `member-${m.user_id}`,
+          id: `member-${p.id}`,
           entityType: "member",
-          title: m.user_name,
-          subtitle: `Status: ${m.status} · Focus: ${m.current_subject || "None"}`,
+          title: name,
+          subtitle: dept,
           url: "/team",
-          updatedAt: m.last_seen,
           badgeLabel: "Member",
           badgeClass: "bg-indigo-500/10 text-indigo-600 border-indigo-500/20",
         });

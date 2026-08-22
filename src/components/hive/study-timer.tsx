@@ -1,5 +1,5 @@
 import { motion } from "framer-motion";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Play, Pause, Square, Coffee, RotateCcw, Wifi, Target, Clock, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,6 +8,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { formatDuration, statusMeta, useLiveSessions } from "@/lib/live-sessions";
+import { useAuth } from "@/lib/auth";
 import { toast } from "sonner";
 import { getMemberSessionMs, getMemberCurrentTodayHours } from "@/lib/analytics-engine";
 import { ActivityPickerDialog } from "./activity-picker-dialog";
@@ -48,7 +49,8 @@ function formatCheckpointLabel(seconds: number): string {
 }
 
 export function StudyTimer() {
-  const { members, me, session, updateMine, logStudySession, ready } = useLiveSessions();
+  const { user } = useAuth();
+  const { members, me, session, updateMine, startTimer, pauseTimer, resumeTimer, stopTimer, ready } = useLiveSessions();
   const [subject, setSubject] = useState("");
   const [notes, setNotes] = useState("");
   const [, setTick] = useState(0);
@@ -61,6 +63,11 @@ export function StudyTimer() {
   const [customDialogOpen, setCustomDialogOpen] = useState<boolean>(false);
   const [customHours, setCustomHours] = useState<string>("2");
   const [customMinutes, setCustomMinutes] = useState<string>("30");
+  // v4.1: count meaningful pause/break transitions for historical record
+  const [pauseCount, setPauseCount] = useState<number>(0);
+  // Protection against rapid duplicate stop actions
+  const [isStopping, setIsStopping] = useState<boolean>(false);
+  const isStoppingRef = useRef<boolean>(false);
 
   useEffect(() => {
     const i = setInterval(() => setTick((t) => t + 1), 500);
@@ -88,6 +95,10 @@ export function StudyTimer() {
       if (storedFired === "1") {
         setCheckpointFired(true);
       }
+      const storedPauseCount = localStorage.getItem(`roost_pause_count_${me.user_id}_${session.session_start}`);
+      if (storedPauseCount) {
+        setPauseCount(parseInt(storedPauseCount, 10) || 0);
+      }
     } catch {}
   }, [me?.user_id, session?.session_start]);
 
@@ -96,19 +107,6 @@ export function StudyTimer() {
   const isBreak = status === "break";
   const isPaused = status === "paused";
   const isActive = isRunning || isBreak || isPaused;
-
-  // Periodically bump today_hours so team totals reflect ongoing sessions
-  useEffect(() => {
-    if (!isRunning || !session?.session_start) return;
-    const startedAt = new Date(session.session_start).getTime();
-    const baseHours = Number(me?.today_hours ?? 0);
-    const i = setInterval(() => {
-      const elapsedH = (Date.now() - startedAt) / 3600000;
-      updateMine({ today_hours: Math.round((baseHours + elapsedH) * 100) / 100 });
-    }, 30000);
-    return () => clearInterval(i);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isRunning, session?.session_start, me?.today_hours]);
 
   // Synchronize persistent notification with study timer state
   useEffect(() => {
@@ -143,7 +141,7 @@ export function StudyTimer() {
   }, [isActive, isRunning, isPaused, isBreak, session?.session_start, session?.subject, subject]);
 
   const getAccumulatedBreakSeconds = (): number => {
-    if (typeof window === "undefined" || !me?.user_id) return 0;
+    if (typeof window !== "undefined" || !me?.user_id) return 0;
     try {
       const val = localStorage.getItem(`roost_break_sec_${me.user_id}`);
       return val ? parseInt(val, 10) || 0 : 0;
@@ -153,7 +151,7 @@ export function StudyTimer() {
   };
 
   const setAccumulatedBreakSeconds = (sec: number): void => {
-    if (typeof window === "undefined" || !me?.user_id) return;
+    if (typeof window !== "undefined" || !me?.user_id) return;
     try {
       localStorage.setItem(`roost_break_sec_${me.user_id}`, String(sec));
     } catch {}
@@ -329,6 +327,7 @@ export function StudyTimer() {
     if (!subject.trim()) return;
     setAccumulatedBreakSeconds(0);
     setCheckpointFired(false);
+    setPauseCount(0);
     const sessionStart = new Date().toISOString();
     if (me?.user_id) {
       try {
@@ -337,14 +336,7 @@ export function StudyTimer() {
         localStorage.removeItem(`${sessionKey}_fired`);
       } catch {}
     }
-    await updateMine({
-      status: "studying",
-      subject: subject.trim(),
-      session_start: sessionStart,
-      break_start: null,
-      notes: notes.trim() || null,
-    });
-    await timerNotificationService.startSession(subject.trim(), 0);
+    await startTimer(subject.trim(), null, notes.trim() || null);
     toast.success("Session started");
   };
 
@@ -354,6 +346,7 @@ export function StudyTimer() {
     setPickerOpen(false);
     setAccumulatedBreakSeconds(0);
     setCheckpointFired(false);
+    setPauseCount(0);
     const sessionStart = new Date().toISOString();
     if (me?.user_id) {
       try {
@@ -362,25 +355,35 @@ export function StudyTimer() {
         localStorage.removeItem(`${sessionKey}_fired`);
       } catch {}
     }
-    await updateMine({
-      status: "studying",
-      subject: activity.name,
-      session_start: sessionStart,
-      break_start: null,
-      notes: notes.trim() || null,
-    });
-    await timerNotificationService.startSession(activity.name, 0);
+    await startTimer(activity.name, activity.id, notes.trim() || null);
     toast.success("Session started");
   };
 
   const pause = async () => {
-    await updateMine({
-      status: "paused",
-      break_start: new Date().toISOString(),
+    if (!isRunning) return; // Only transition if currently actively running/studying
+    setPauseCount((c) => {
+      const next = c + 1;
+      if (me?.user_id && session?.session_start) {
+        try {
+          localStorage.setItem(`roost_pause_count_${me.user_id}_${session.session_start}`, String(next));
+        } catch {}
+      }
+      return next;
     });
+    await pauseTimer();
   };
 
   const startBreak = async () => {
+    if (!isRunning) return; // Only transition if currently actively running/studying
+    setPauseCount((c) => {
+      const next = c + 1;
+      if (me?.user_id && session?.session_start) {
+        try {
+          localStorage.setItem(`roost_pause_count_${me.user_id}_${session.session_start}`, String(next));
+        } catch {}
+      }
+      return next;
+    });
     await updateMine({
       status: "break",
       break_start: new Date().toISOString(),
@@ -392,77 +395,31 @@ export function StudyTimer() {
       const elapsedBreakSec = Math.floor((Date.now() - new Date(session.break_start).getTime()) / 1000);
       setAccumulatedBreakSeconds(getAccumulatedBreakSeconds() + Math.max(0, elapsedBreakSec));
     }
-    await updateMine({ status: "studying", break_start: null });
+    await resumeTimer();
   };
 
   const stop = async () => {
-    const startedAt = session?.session_start ? new Date(session.session_start).getTime() : null;
-    if (startedAt) {
-      let finalBreakSec = getAccumulatedBreakSeconds();
-      if (session?.break_start) {
-        finalBreakSec += Math.floor((Date.now() - new Date(session.break_start).getTime()) / 1000);
-      }
-      const totalSeconds = Math.floor((Date.now() - startedAt) / 1000);
-      const focusSeconds = Math.max(0, totalSeconds - finalBreakSec);
-      const focusHours = focusSeconds / 3600;
-      const base = Number(me?.today_hours ?? 0);
+    if (isStoppingRef.current) return;
+    isStoppingRef.current = true;
+    setIsStopping(true);
 
-      await updateMine({
-        status: "online",
-        subject: "—",
-        session_start: null,
-        break_start: null,
-        today_hours: Number((base + focusHours).toFixed(4)),
-        notes: null,
-      });
-      await logStudySession({
-        subject: session?.subject ?? subject,
-        started_at: new Date(startedAt).toISOString(),
-        ended_at: new Date().toISOString(),
-        focus_seconds: focusSeconds,
-        break_seconds: finalBreakSec,
-        notes: notes.trim() || null,
-        activity_id: selectedActivity?.id ?? null,
-      });
-      await timerNotificationService.completeSession(session?.subject ?? subject ?? "Study Session", focusSeconds);
-
-      const finishedSubject = session?.subject ?? subject ?? "Study Session";
-      const focusMins = Math.round(focusSeconds / 60);
-      if (me?.user_id) {
-        notificationService.dispatchNotification({
-          type: "study_completed",
-          title: "Study Session Completed 🎉",
-          description: `You completed ${focusMins}m of focus on ${finishedSubject}.`,
-          user_id: me.user_id,
-          entity_type: "study_goal",
-        });
-      }
-
-      toast.success(`Logged ${(focusHours).toFixed(2)}h of focus`);
-    } else {
-      await updateMine({ status: "online", subject: "—", session_start: null, break_start: null });
-      await timerNotificationService.dismiss();
+    try {
+      await stopTimer();
+      setSubject("");
+      setNotes("");
+      setSelectedActivity(null);
+      setAccumulatedBreakSeconds(0);
+      setCheckpointSeconds(0);
+      setCheckpointFired(false);
+      setPauseCount(0);
+      toast.success("Session completed and saved");
+    } catch (err) {
+      console.error("[StudyTimer] Persistence error:", err);
+      toast.error("Failed to persist study session");
+    } finally {
+      isStoppingRef.current = false;
+      setIsStopping(false);
     }
-
-    if (me?.user_id) {
-      if (session?.session_start) {
-        const notifId = getCheckpointNotifId(me.user_id, session.session_start);
-        androidLocalNotificationsService.cancelScheduledNotification(notifId);
-      }
-      try {
-        Object.keys(localStorage).forEach((k) => {
-          if (k.startsWith(`roost_checkpoint_`) && (k.includes(`_${me.user_id}`) || k.includes(`_${me.user_id}_`))) {
-            localStorage.removeItem(k);
-          }
-        });
-      } catch {}
-    }
-    setSubject("");
-    setNotes("");
-    setSelectedActivity(null);
-    setAccumulatedBreakSeconds(0);
-    setCheckpointSeconds(0);
-    setCheckpointFired(false);
   };
 
   const applyCustomCheckpoint = () => {
@@ -683,9 +640,10 @@ export function StudyTimer() {
                 size="sm"
                 variant="ghost"
                 onClick={stop}
+                disabled={isStopping}
                 className="gap-1.5 text-destructive hover:text-destructive hover:bg-destructive/10"
               >
-                <Square className="w-3.5 h-3.5" /> Stop
+                <Square className="w-3.5 h-3.5" /> {isStopping ? "Saving…" : "Stop"}
               </Button>
             </div>
           </div>

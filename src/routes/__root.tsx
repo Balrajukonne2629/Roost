@@ -13,6 +13,7 @@ import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 import { ThemeProvider } from "../lib/theme";
 import { AppShell } from "../components/hive/app-shell";
+import { AppLaunchScreen } from "../components/hive/app-launch-screen";
 import "../lib/boot/android-boot";
 
 function NotFoundComponent() {
@@ -139,7 +140,9 @@ function RootComponent() {
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeProvider>
-        <AppShell />
+        <AppLaunchScreen>
+          <AppShell />
+        </AppLaunchScreen>
       </ThemeProvider>
     </QueryClientProvider>
   );

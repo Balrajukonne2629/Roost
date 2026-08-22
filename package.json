@@ -1,6 +1,6 @@
 {
   "name": "tanstack_start_ts",
-  "version": "4.0.0",
+  "version": "4.2.0",
   "private": true,
   "sideEffects": false,
   "type": "module",
@@ -14,6 +14,7 @@
     "build:dev": "vite build --mode development",
     "preview": "vite preview",
     "test": "node tests/run-tests.js",
+    "generate:splash": "node scripts/generate-splash-drawables.js",
     "lint": "eslint .",
     "format": "prettier --write ."
   },
