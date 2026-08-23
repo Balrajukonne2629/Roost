@@ -3,8 +3,7 @@ package com.roost.academic.widget
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.glance.appwidget.updateAll
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -260,7 +259,10 @@ object RoostWidgetStore {
 
     // --- Direct Widget Study Actions ---
     fun startSessionDirect(context: Context, subjectName: String) {
-        val cleanSubject = subjectName.trim().ifEmpty { "Study Session" }
+        val cleanSubject = subjectName.trim()
+        if (cleanSubject.isEmpty() || cleanSubject == "—" || cleanSubject.equals("Study Session", ignoreCase = true)) {
+            return
+        }
         saveSessionState(
             context = context,
             status = "studying",
@@ -385,7 +387,7 @@ object RoostWidgetStore {
     }
 
     fun refreshAllWidgets(context: Context) {
-        CoroutineScope(Dispatchers.Main).launch {
+        MainScope().launch {
             try {
                 RoostFocusWidget().updateAll(context)
                 RoostBreakdownWidget().updateAll(context)

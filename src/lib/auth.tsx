@@ -86,6 +86,41 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let mounted = true;
+    const isDemo = typeof window !== "undefined" && localStorage.getItem("roost_demo_auth") === "1";
+    if (isDemo) {
+      const demoUser = {
+        id: "11111111-1111-4111-8111-111111111111",
+        aud: "authenticated",
+        role: "authenticated",
+        email: "balraju@roost.academic",
+        app_metadata: {},
+        user_metadata: { full_name: "Balraju" },
+        created_at: "2026-08-01T00:00:00.000Z",
+      };
+      setSession({
+        access_token: "demo",
+        token_type: "bearer",
+        expires_in: 3600,
+        refresh_token: "demo",
+        user: demoUser,
+      } as any);
+      setProfile({
+        id: "11111111-1111-4111-8111-111111111111",
+        full_name: "Balraju",
+        department: "Computer Science",
+        semester: "6th Semester",
+        about: "Gate CS Aspirant",
+        skills: ["Algorithms", "OS", "DBMS"],
+        interests: ["Competitive Programming"],
+        avatar_url: null,
+        daily_goal_hours: 4,
+        weekly_goal_hours: 28,
+        timezone: "Asia/Kolkata",
+      });
+      setLoading(false);
+      return;
+    }
+
     supabase.auth.getSession().then(async ({ data }) => {
       if (!mounted) return;
       setSession(data.session);

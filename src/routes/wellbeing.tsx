@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Activity, TrendingUp, BarChart3, Target, AlertCircle, Plus, Pencil, Trash2, CheckCircle2 } from "lucide-react";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from "recharts";
 import { useStudyAnalytics, type WindowStats, type StudyAnalytics } from "@/lib/study-analytics";
@@ -75,9 +75,46 @@ interface MonthDay {
   isEmpty: boolean;      // filler cell before month start
 }
 
-function useMonthlyFocus(): { weeks: MonthDay[][]; hasData: boolean; loading: boolean; monthLabel: string } {
+function buildMonthlyWeeks(now: Date, map: Map<string, { seconds: number; count: number }>): MonthDay[][] {
+  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+  const firstDow = monthStart.getDay(); // 0=Sun
+
+  const allCells: MonthDay[] = [];
+  // Leading empty cells
+  for (let i = 0; i < firstDow; i++) {
+    allCells.push({ date: "", dayOfMonth: 0, seconds: 0, sessionCount: 0, isToday: false, isEmpty: true });
+  }
+  // Actual days
+  for (let d = 1; d <= daysInMonth; d++) {
+    const dateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+    const agg = map.get(dateStr);
+    allCells.push({
+      date: dateStr,
+      dayOfMonth: d,
+      seconds: agg?.seconds ?? 0,
+      sessionCount: agg?.count ?? 0,
+      isToday: dateStr === todayStr,
+      isEmpty: false,
+    });
+  }
+
+  // Split into weeks
+  const w: MonthDay[][] = [];
+  for (let i = 0; i < allCells.length; i += 7) w.push(allCells.slice(i, i + 7));
+  // Pad last row
+  while (w.length > 0 && w[w.length - 1].length < 7) {
+    w[w.length - 1].push({ date: "", dayOfMonth: 0, seconds: 0, sessionCount: 0, isToday: false, isEmpty: true });
+  }
+
+  return w;
+}
+
+function useMonthlyFocus(): { weeks: MonthDay[][]; hasData: boolean; loading: boolean; monthLabel: string; rawMonthSessions: any[] } {
   const { user } = useAuth();
-  const [weeks, setWeeks] = useState<MonthDay[][]>([]);
+  const [weeks, setWeeks] = useState<MonthDay[][]>(() => buildMonthlyWeeks(new Date(), new Map()));
+  const [rawMonthSessions, setRawMonthSessions] = useState<any[]>([]);
   const [hasData, setHasData] = useState(false);
   const [loading, setLoading] = useState(true);
   const abortRef2 = useRef<AbortController | null>(null);
@@ -92,20 +129,23 @@ function useMonthlyFocus(): { weeks: MonthDay[][]; hasData: boolean; loading: bo
     const now = new Date();
     const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
     const monthEnd   = new Date(now.getFullYear(), now.getMonth() + 1, 1);
-    const todayStr   = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 
     supabase
       .from("study_sessions")
-      .select("focus_seconds, started_at")
+      .select("id, user_id, subject, focus_seconds, started_at, activity_id, study_activities(name)")
       .eq("user_id", user.id)
       .gte("started_at", monthStart.toISOString())
       .lt("started_at", monthEnd.toISOString())
       .then(({ data: rows, error }) => {
-        if (ctrl.signal.aborted || error) { setLoading(false); return; }
+        if (ctrl.signal.aborted) return;
+        if (error) { setLoading(false); return; }
+
+        const rowsList = rows ?? [];
+        setRawMonthSessions(rowsList);
 
         // Aggregate by local date
         const map = new Map<string, { seconds: number; count: number }>();
-        for (const r of rows ?? []) {
+        for (const r of rowsList) {
           const d = new Date(r.started_at);
           const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
           const ex = map.get(key);
@@ -113,38 +153,7 @@ function useMonthlyFocus(): { weeks: MonthDay[][]; hasData: boolean; loading: bo
           else map.set(key, { seconds: r.focus_seconds ?? 0, count: 1 });
         }
 
-        // Build calendar grid
-        const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
-        const firstDow    = monthStart.getDay(); // 0=Sun
-
-        const allCells: MonthDay[] = [];
-        // Leading empty cells
-        for (let i = 0; i < firstDow; i++) {
-          allCells.push({ date: "", dayOfMonth: 0, seconds: 0, sessionCount: 0, isToday: false, isEmpty: true });
-        }
-        // Actual days
-        for (let d = 1; d <= daysInMonth; d++) {
-          const dateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-          const agg = map.get(dateStr);
-          allCells.push({
-            date: dateStr,
-            dayOfMonth: d,
-            seconds: agg?.seconds ?? 0,
-            sessionCount: agg?.count ?? 0,
-            isToday: dateStr === todayStr,
-            isEmpty: false,
-          });
-        }
-
-        // Split into weeks
-        const w: MonthDay[][] = [];
-        for (let i = 0; i < allCells.length; i += 7) w.push(allCells.slice(i, i + 7));
-        // Pad last row
-        while (w[w.length - 1].length < 7) {
-          w[w.length - 1].push({ date: "", dayOfMonth: 0, seconds: 0, sessionCount: 0, isToday: false, isEmpty: true });
-        }
-
-        setWeeks(w);
+        setWeeks(buildMonthlyWeeks(now, map));
         setHasData(map.size > 0);
         setLoading(false);
       });
@@ -153,119 +162,43 @@ function useMonthlyFocus(): { weeks: MonthDay[][]; hasData: boolean; loading: bo
   }, [user?.id]);
 
   const now = new Date();
-  return { weeks, hasData, loading, monthLabel: `${MONTH_NAMES[now.getMonth()]} ${now.getFullYear()}` };
+  return { weeks, hasData, loading, monthLabel: `${MONTH_NAMES[now.getMonth()]} ${now.getFullYear()}`, rawMonthSessions };
 }
-
-// ─── Monthly Heatmap card ─────────────────────────────────────────────────────
 
 function intensityClass(seconds: number): string {
-  if (seconds <= 0)       return "bg-muted";
-  if (seconds < 3600)     return "bg-primary/25";
-  if (seconds < 7200)     return "bg-primary/50";
-  return "bg-primary/80";
+  if (seconds <= 0)       return "bg-muted/40 text-muted-foreground/60 border border-border/20";
+  if (seconds < 3600)     return "bg-primary/20 text-primary font-semibold border border-primary/20";
+  if (seconds < 7200)     return "bg-primary/50 text-primary-foreground font-semibold";
+  return "bg-primary text-primary-foreground font-bold";
 }
 
-function MonthlyHeatmap() {
-  const { weeks, hasData, loading, monthLabel } = useMonthlyFocus();
-  const [hovered, setHovered] = useState<MonthDay | null>(null);
+// ─── Daily focus hook (chart data + raw sessions for drill-down) ──────────────
 
-  return (
-    <div className="hive-card p-4">
-      {/* Header */}
-      <div className="flex items-center justify-between mb-3">
-        <div className="flex items-center gap-2">
-          <BarChart3 className="w-4 h-4 text-muted-foreground/50" />
-          <span className="text-[12.5px] font-medium">Monthly Heatmap</span>
-        </div>
-        <span className="text-[11px] text-muted-foreground">{monthLabel}</span>
-      </div>
+interface DayPoint { day: string; date: string; seconds: number; isToday: boolean }
 
-      {loading ? (
-        <div className="space-y-1.5">
-          {[1,2,3,4,5].map(i => (
-            <div key={i} className="flex gap-1.5">
-              {Array.from({length: 7}).map((_, j) => (
-                <div key={j} className="flex-1 aspect-square animate-pulse rounded-sm bg-muted" />
-              ))}
-            </div>
-          ))}
-        </div>
-      ) : !hasData ? (
-        <div className="h-[140px] flex items-center justify-center rounded-md bg-muted/40 border border-dashed">
-          <span className="text-[11px] text-muted-foreground">No sessions this month</span>
-        </div>
-      ) : (
-        <>
-          {/* Day-of-week headers */}
-          <div className="grid grid-cols-7 mb-1">
-            {DAY_SHORT.map(d => (
-              <div key={d} className="text-[9px] text-muted-foreground text-center uppercase tracking-wide">{d}</div>
-            ))}
-          </div>
-
-          {/* Calendar rows */}
-          {weeks.map((week, wi) => (
-            <div key={wi} className="grid grid-cols-7 gap-0.5 mb-0.5">
-              {week.map((cell, ci) => (
-                <div
-                  key={ci}
-                  onMouseEnter={() => !cell.isEmpty && setHovered(cell)}
-                  onMouseLeave={() => setHovered(null)}
-                  className={cn(
-                    "aspect-square rounded-sm flex items-center justify-center text-[8px] font-medium transition-opacity",
-                    cell.isEmpty
-                      ? "bg-transparent"
-                      : cn(
-                          intensityClass(cell.seconds),
-                          cell.isToday && "ring-1 ring-primary ring-offset-1 ring-offset-background",
-                          cell.seconds > 0 ? "text-primary-foreground/70" : "text-muted-foreground/50",
-                          "cursor-default hover:opacity-80"
-                        )
-                  )}
-                >
-                  {!cell.isEmpty && cell.dayOfMonth}
-                </div>
-              ))}
-            </div>
-          ))}
-
-          {/* Hover info bar */}
-          <div className={cn(
-            "mt-2 h-7 flex items-center px-1 rounded text-[11px] transition-opacity",
-            hovered ? "opacity-100" : "opacity-0 pointer-events-none"
-          )}>
-            {hovered && (
-              <>
-                <span className="font-medium">{hovered.date}</span>
-                <span className="mx-2 text-muted-foreground/40">·</span>
-                <span className="text-muted-foreground">{fmtDuration(hovered.seconds)}</span>
-                <span className="mx-2 text-muted-foreground/40">·</span>
-                <span className="text-muted-foreground">{hovered.sessionCount} session{hovered.sessionCount !== 1 ? "s" : ""}</span>
-              </>
-            )}
-          </div>
-
-          {/* Legend */}
-          <div className="flex items-center gap-1.5 mt-1 justify-end">
-            <span className="text-[9px] text-muted-foreground">Less</span>
-            {["bg-muted", "bg-primary/25", "bg-primary/50", "bg-primary/80"].map(c => (
-              <div key={c} className={cn("w-2.5 h-2.5 rounded-sm", c)} />
-            ))}
-            <span className="text-[9px] text-muted-foreground">More</span>
-          </div>
-        </>
-      )}
-    </div>
-  );
+function build7DayPoints(todayLocal: Date, map: Map<string, number>): DayPoint[] {
+  const points: DayPoint[] = [];
+  for (let i = 6; i >= 0; i--) {
+    const d = new Date(todayLocal);
+    d.setDate(d.getDate() - i);
+    const dateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    points.push({
+      day: DAY_LABELS[d.getDay()],
+      date: dateStr,
+      seconds: map.get(dateStr) ?? 0,
+      isToday: i === 0,
+    });
+  }
+  return points;
 }
 
-// ─── Daily focus hook (chart data only) ───────────────────────────────────────
-
-interface DayPoint { day: string; seconds: number; isToday: boolean }
-
-function useDailyFocus(): { data: DayPoint[]; loading: boolean } {
+function useDailyFocus(): { data: DayPoint[]; rawSessions: any[]; loading: boolean } {
   const { user } = useAuth();
-  const [data, setData] = useState<DayPoint[]>([]);
+  const [data, setData] = useState<DayPoint[]>(() => {
+    const now = new Date();
+    return build7DayPoints(new Date(now.getFullYear(), now.getMonth(), now.getDate()), new Map());
+  });
+  const [rawSessions, setRawSessions] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -283,39 +216,31 @@ function useDailyFocus(): { data: DayPoint[]; loading: boolean } {
 
     supabase
       .from("study_sessions")
-      .select("focus_seconds, started_at")
+      .select("id, user_id, subject, focus_seconds, started_at, activity_id, study_activities(name)")
       .eq("user_id", user.id)
       .gte("started_at", since.toISOString())
       .then(({ data: rows, error }) => {
-        if (ctrl.signal.aborted || error) { setLoading(false); return; }
+        if (ctrl.signal.aborted) return;
+        if (error) { setLoading(false); return; }
+
+        const rowsList = rows ?? [];
+        setRawSessions(rowsList);
 
         const map = new Map<string, number>();
-        for (const r of rows ?? []) {
+        for (const r of rowsList) {
           const d = new Date(r.started_at);
-          const key = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+          const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
           map.set(key, (map.get(key) ?? 0) + (r.focus_seconds ?? 0));
         }
 
-        const points: DayPoint[] = [];
-        for (let i = 6; i >= 0; i--) {
-          const d = new Date(todayLocal);
-          d.setDate(d.getDate() - i);
-          const key = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
-          points.push({
-            day: DAY_LABELS[d.getDay()],
-            seconds: map.get(key) ?? 0,
-            isToday: i === 0,
-          });
-        }
-
-        setData(points);
+        setData(build7DayPoints(todayLocal, map));
         setLoading(false);
       });
 
     return () => ctrl.abort();
   }, [user?.id]);
 
-  return { data, loading };
+  return { data, rawSessions, loading };
 }
 
 // ─── Custom tooltip ───────────────────────────────────────────────────────────
@@ -331,72 +256,304 @@ function FocusTooltip({ active, payload, label }: { active?: boolean; payload?: 
   );
 }
 
-// ─── Weekly Focus Chart card ──────────────────────────────────────────────────
+// ─── Unified Focus Visualizer Card with View Toggle & Day Drill-Down ───────────
 
-function WeeklyFocusChart() {
-  const { data, loading } = useDailyFocus();
-  const hasData = data.some(d => d.seconds > 0);
+const DRILLDOWN_COLORS = ["#2997FF", "#22C98A", "#F5A623", "#8B5CF6", "#06B6D4", "#EC4899", "#10B981"];
+
+function FocusVisualizerCard() {
+  const [viewMode, setViewMode] = useState<"chart" | "heatmap">("chart");
+  const { data: dailyData, rawSessions: dailySessions, loading: dailyLoading } = useDailyFocus();
+  const { weeks, hasData: monthHasData, loading: monthLoading, monthLabel, rawMonthSessions } = useMonthlyFocus();
+
+  const [selectedDate, setSelectedDate] = useState<string | null>(null);
+  const [hoveredMonthCell, setHoveredMonthCell] = useState<MonthDay | null>(null);
+
+  const activeSessions = viewMode === "chart" ? dailySessions : rawMonthSessions;
+
+  // Default selected date: today or latest active date
+  const effectiveSelectedDate = useMemo(() => {
+    if (selectedDate) return selectedDate;
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  }, [selectedDate]);
+
+  // Compute breakdown for the selected day
+  const dayBreakdown = useMemo(() => {
+    if (!effectiveSelectedDate) {
+      return { date: "", totalFocusSeconds: 0, totalSessions: 0, breakdown: [] };
+    }
+    const matchingSessions = activeSessions.filter((s) => {
+      const sessionDate = new Date(s.started_at);
+      const dateKey = `${sessionDate.getFullYear()}-${String(sessionDate.getMonth() + 1).padStart(2, "0")}-${String(sessionDate.getDate()).padStart(2, "0")}`;
+      return dateKey === effectiveSelectedDate;
+    });
+
+    const subjectMap = new Map<string, { seconds: number; count: number }>();
+    let totalSec = 0;
+
+    for (const s of matchingSessions) {
+      const sec = s.focus_seconds || 0;
+      totalSec += sec;
+      const name = s.study_activities?.name || s.subject || "Untagged";
+      const ex = subjectMap.get(name);
+      if (ex) {
+        ex.seconds += sec;
+        ex.count += 1;
+      } else {
+        subjectMap.set(name, { seconds: sec, count: 1 });
+      }
+    }
+
+    const breakdown = Array.from(subjectMap.entries())
+      .map(([name, stat]) => ({
+        name,
+        focusSeconds: stat.seconds,
+        sessionCount: stat.count,
+        percent: totalSec > 0 ? Math.round((stat.seconds / totalSec) * 100) : 0,
+      }))
+      .sort((a, b) => b.focusSeconds - a.focusSeconds);
+
+    return {
+      date: effectiveSelectedDate,
+      totalFocusSeconds: totalSec,
+      totalSessions: matchingSessions.length,
+      breakdown,
+    };
+  }, [activeSessions, effectiveSelectedDate]);
+
+  const selectedDayLabel = useMemo(() => {
+    if (!effectiveSelectedDate) return "";
+    const [y, m, d] = effectiveSelectedDate.split("-").map(Number);
+    const dateObj = new Date(y, m - 1, d);
+    return dateObj.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
+  }, [effectiveSelectedDate]);
+
+  const hasDailyData = dailyData.some((d) => d.seconds > 0);
 
   return (
-    <div className="hive-card p-4">
-      <div className="flex items-center gap-2 mb-4">
-        <TrendingUp className="w-4 h-4 text-muted-foreground/50" />
-        <span className="text-[12.5px] font-medium">Weekly Focus Chart</span>
+    <div className="hive-card p-4 space-y-4">
+      {/* Header with View Toggle */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+        <div className="flex items-center gap-2">
+          {viewMode === "chart" ? (
+            <TrendingUp className="w-4 h-4 text-primary" />
+          ) : (
+            <BarChart3 className="w-4 h-4 text-primary" />
+          )}
+          <span className="text-[13px] font-semibold text-foreground">
+            {viewMode === "chart" ? "Weekly Focus Trend" : `Monthly Activity · ${monthLabel}`}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-1 bg-muted/60 rounded-lg p-0.5 self-start sm:self-auto border border-border/40">
+          <button
+            onClick={() => setViewMode("chart")}
+            className={cn(
+              "text-[11px] font-medium px-2.5 py-1 rounded-md transition-all",
+              viewMode === "chart"
+                ? "bg-background text-foreground shadow-xs"
+                : "text-muted-foreground hover:text-foreground"
+            )}
+          >
+            7-Day Bar
+          </button>
+          <button
+            onClick={() => setViewMode("heatmap")}
+            className={cn(
+              "text-[11px] font-medium px-2.5 py-1 rounded-md transition-all",
+              viewMode === "heatmap"
+                ? "bg-background text-foreground shadow-xs"
+                : "text-muted-foreground hover:text-foreground"
+            )}
+          >
+            Monthly Heatmap
+          </button>
+        </div>
       </div>
 
-      {loading ? (
-        <div className="h-[140px] flex items-end gap-2 px-1">
-          {[0.4, 0.7, 0.5, 0.9, 0.3, 0.6, 0.8].map((h, i) => (
-            <div key={i} className="flex-1 animate-pulse rounded-sm bg-muted" style={{ height: `${h * 100}%` }} />
+      {/* Main Visualizer Area */}
+      {viewMode === "chart" ? (
+        dailyLoading ? (
+          <div className="h-[140px] flex items-end gap-2 px-1">
+            {[0.4, 0.7, 0.5, 0.9, 0.3, 0.6, 0.8].map((h, i) => (
+              <div key={i} className="flex-1 animate-pulse rounded-sm bg-muted" style={{ height: `${h * 100}%` }} />
+            ))}
+          </div>
+        ) : !hasDailyData ? (
+          <div className="h-[140px] flex items-center justify-center rounded-md bg-muted/40 border border-dashed">
+            <span className="text-[11px] text-muted-foreground">No sessions in the last 7 days</span>
+          </div>
+        ) : (
+          <div className="h-[140px] w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart
+                data={dailyData.map((d) => ({ ...d, hours: toHours(d.seconds) }))}
+                margin={{ top: 4, right: 4, left: -28, bottom: 0 }}
+                barCategoryGap="30%"
+                onClick={(state) => {
+                  const clickedDate = state?.activePayload?.[0]?.payload?.date;
+                  if (clickedDate) {
+                    setSelectedDate(clickedDate);
+                  }
+                }}
+              >
+                <CartesianGrid vertical={false} stroke="currentColor" strokeOpacity={0.08} strokeDasharray="3 3" />
+                <XAxis dataKey="day" axisLine={false} tickLine={false} tick={{ fontSize: 10, fill: "currentColor", opacity: 0.5 }} />
+                <YAxis
+                  axisLine={false}
+                  tickLine={false}
+                  tick={{ fontSize: 10, fill: "currentColor", opacity: 0.5 }}
+                  tickFormatter={(v) => `${v}h`}
+                  width={36}
+                />
+                <Tooltip content={<FocusTooltip />} cursor={{ fill: "currentColor", opacity: 0.08 }} />
+                <Bar dataKey="hours" radius={[3, 3, 0, 0]} className="cursor-pointer">
+                  {dailyData.map((entry, i) => {
+                    const isSelected = entry.date === effectiveSelectedDate;
+                    return (
+                      <Cell
+                        key={i}
+                        fill={
+                          isSelected
+                            ? "var(--primary)"
+                            : entry.isToday
+                            ? "color-mix(in srgb, var(--primary) 75%, transparent)"
+                            : "color-mix(in srgb, var(--primary) 35%, transparent)"
+                        }
+                        stroke={isSelected ? "var(--foreground)" : "transparent"}
+                        strokeWidth={isSelected ? 1.5 : 0}
+                      />
+                    );
+                  })}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        )
+      ) : monthLoading ? (
+        <div className="space-y-1.5 py-1">
+          {[1, 2, 3, 4, 5].map((i) => (
+            <div key={i} className="flex gap-1.5">
+              {Array.from({ length: 7 }).map((_, j) => (
+                <div key={j} className="flex-1 aspect-square animate-pulse rounded-sm bg-muted" />
+              ))}
+            </div>
           ))}
         </div>
-      ) : !hasData ? (
-        <div className="h-[140px] flex items-center justify-center rounded-md bg-muted/40 border border-dashed">
-          <span className="text-[11px] text-muted-foreground">No sessions in the last 7 days</span>
-        </div>
       ) : (
-        <div className="h-[140px] w-full">
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart
-              data={data.map(d => ({ ...d, hours: toHours(d.seconds) }))}
-              margin={{ top: 4, right: 4, left: -28, bottom: 0 }}
-              barCategoryGap="30%"
-            >
-              <CartesianGrid
-                vertical={false}
-                stroke="currentColor"
-                strokeOpacity={0.08}
-                strokeDasharray="3 3"
-              />
-              <XAxis
-                dataKey="day"
-                axisLine={false}
-                tickLine={false}
-                tick={{ fontSize: 10, fill: "currentColor", opacity: 0.5 }}
-              />
-              <YAxis
-                axisLine={false}
-                tickLine={false}
-                tick={{ fontSize: 10, fill: "currentColor", opacity: 0.5 }}
-                tickFormatter={(v) => `${v}h`}
-                width={36}
-              />
-              <Tooltip
-                content={<FocusTooltip />}
-                cursor={{ fill: "currentColor", opacity: 0.05 }}
-              />
-              <Bar dataKey="hours" radius={[3, 3, 0, 0]}>
-                {data.map((entry, i) => (
-                  <Cell
-                    key={i}
-                    fill={entry.isToday ? "hsl(var(--primary))" : "hsl(var(--primary) / 0.35)"}
-                  />
-                ))}
-              </Bar>
-            </BarChart>
-          </ResponsiveContainer>
+        <div className="space-y-2">
+          {/* Day-of-week headers */}
+          <div className="grid grid-cols-7 mb-1">
+            {DAY_SHORT.map((d) => (
+              <div key={d} className="text-[9.5px] text-muted-foreground text-center uppercase tracking-wide font-medium">
+                {d}
+              </div>
+            ))}
+          </div>
+
+          {/* Calendar rows */}
+          {weeks.map((week, wi) => (
+            <div key={wi} className="grid grid-cols-7 gap-1 mb-1">
+              {week.map((cell, ci) => {
+                const isSelected = cell.date === effectiveSelectedDate;
+                return (
+                  <div
+                    key={ci}
+                    onClick={() => {
+                      if (!cell.isEmpty && cell.date) {
+                        setSelectedDate(cell.date);
+                      }
+                    }}
+                    onMouseEnter={() => !cell.isEmpty && setHoveredMonthCell(cell)}
+                    onMouseLeave={() => setHoveredMonthCell(null)}
+                    className={cn(
+                      "aspect-square rounded-md flex items-center justify-center text-[9px] font-semibold transition-all cursor-pointer",
+                      cell.isEmpty
+                        ? "bg-transparent pointer-events-none"
+                        : cn(
+                            intensityClass(cell.seconds),
+                            isSelected && "ring-2 ring-primary ring-offset-2 ring-offset-background scale-105 z-10",
+                            cell.isToday && !isSelected && "ring-1 ring-primary/60 ring-offset-1 ring-offset-background",
+                            cell.seconds > 0 ? "text-primary-foreground/90 font-bold" : "text-muted-foreground/60",
+                            "hover:opacity-90 hover:scale-105"
+                          )
+                    )}
+                  >
+                    {!cell.isEmpty && cell.dayOfMonth}
+                  </div>
+                );
+              })}
+            </div>
+          ))}
+
+          {/* Legend & Hover Info */}
+          <div className="flex items-center justify-between pt-1 text-[10.5px]">
+            <div className="text-muted-foreground truncate">
+              {hoveredMonthCell ? (
+                <span>
+                  <strong className="text-foreground">{hoveredMonthCell.date}</strong>: {fmtDuration(hoveredMonthCell.seconds)} ({hoveredMonthCell.sessionCount} sess)
+                </span>
+              ) : (
+                <span>Click a tile to inspect day breakdown</span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <span className="text-[9px] text-muted-foreground">Less</span>
+              {["bg-muted/40 border border-border/30", "bg-primary/20", "bg-primary/50", "bg-primary"].map((c) => (
+                <div key={c} className={cn("w-2.5 h-2.5 rounded-xs", c)} />
+              ))}
+              <span className="text-[9px] text-muted-foreground">More</span>
+            </div>
+          </div>
         </div>
       )}
+
+      {/* Day Drill-Down Breakdown Section */}
+      <div className="pt-3 border-t border-border/60 space-y-2">
+        <div className="flex items-center justify-between text-xs">
+          <div className="flex items-center gap-1.5 font-semibold text-foreground">
+            <span>{selectedDayLabel || "Selected Day"}</span>
+            {effectiveSelectedDate === `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, "0")}-${String(new Date().getDate()).padStart(2, "0")}` && (
+              <span className="text-[10px] px-1.5 py-0.2 rounded-md bg-primary/10 text-primary font-medium">
+                Today
+              </span>
+            )}
+          </div>
+          <div className="text-[11px] font-mono text-muted-foreground tabular-nums">
+            Total: <span className="font-bold text-foreground">{fmtDuration(dayBreakdown.totalFocusSeconds)}</span>
+            {dayBreakdown.totalSessions > 0 && ` · ${dayBreakdown.totalSessions} session${dayBreakdown.totalSessions !== 1 ? "s" : ""}`}
+          </div>
+        </div>
+
+        {dayBreakdown.breakdown.length === 0 ? (
+          <div className="p-3 text-center text-xs text-muted-foreground rounded-lg bg-muted/20 border border-dashed border-border/60">
+            No study sessions logged on {selectedDayLabel || "this day"}
+          </div>
+        ) : (
+          <div className="space-y-1.5">
+            {dayBreakdown.breakdown.map((item: { name: string; focusSeconds: number; sessionCount: number; percent: number }, idx: number) => (
+              <div
+                key={item.name}
+                className="flex items-center justify-between p-2 rounded-lg bg-muted/30 border border-border/40 text-xs hover:bg-muted/50 transition-colors"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ backgroundColor: DRILLDOWN_COLORS[idx % DRILLDOWN_COLORS.length] }}
+                  />
+                  <span className="font-medium text-foreground truncate">{item.name}</span>
+                  <span className="text-[10px] text-muted-foreground shrink-0">({item.sessionCount} sess)</span>
+                </div>
+                <div className="font-mono text-[11px] tabular-nums shrink-0 ml-2 font-medium text-foreground">
+                  {fmtDuration(item.focusSeconds)}{" "}
+                  <span className="text-muted-foreground font-normal">({item.percent}%)</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -1038,11 +1195,14 @@ function WellbeingPage() {
         )}
       </div>
 
-      {/* 3. Bottom row: chart + heatmap + goals */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-        <WeeklyFocusChart />
-        <MonthlyHeatmap />
-        <StudyGoalsCard analytics={analytics} />
+      {/* 3. Bottom row: visualizer (2 cols) + goals (1 col) */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+        <div className="lg:col-span-2">
+          <FocusVisualizerCard />
+        </div>
+        <div className="lg:col-span-1">
+          <StudyGoalsCard analytics={analytics} />
+        </div>
       </div>
 
     </div>

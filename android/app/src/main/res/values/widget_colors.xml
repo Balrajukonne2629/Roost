@@ -1,0 +1,16 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<!-- Light theme widget colors — dark overrides in values-night/widget_colors.xml -->
+<resources>
+    <color name="widget_background">#FFFFFFFF</color>
+    <color name="widget_elevated">#FFF1F5F9</color>
+    <color name="widget_border">#FFE2E8F0</color>
+    <color name="widget_text_primary">#FF0F172A</color>
+    <color name="widget_text_secondary">#FF475569</color>
+    <color name="widget_text_muted">#FF94A3B8</color>
+    <color name="widget_accent">#FF2563EB</color>
+    <color name="widget_studying">#FF059669</color>
+    <color name="widget_paused">#FFD97706</color>
+    <color name="widget_coding">#FF4F46E5</color>
+    <color name="widget_reading">#FF0891B2</color>
+    <color name="widget_destructive">#FFDC2626</color>
+</resources>

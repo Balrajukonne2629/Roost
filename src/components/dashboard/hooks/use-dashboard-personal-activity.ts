@@ -1,5 +1,5 @@
 import { useMemo, useState, useEffect } from "react";
-import { useLiveSessions, statusMeta, type LiveSessionRow } from "@/lib/live-sessions";
+import { useLiveSessions, statusMeta, type LiveSessionRow, type LiveStatus } from "@/lib/live-sessions";
 import { useStudyAnalytics } from "@/lib/study-analytics";
 import { useAuth } from "@/lib/auth";
 import { supabase } from "@/integrations/supabase/client";
@@ -22,6 +22,7 @@ export interface ActivityDistributionItem {
 }
 
 export interface DashboardPersonalActivityData {
+  status: LiveStatus;
   isSessionActive: boolean;
   isBreak: boolean;
   currentSubject: string;
@@ -149,6 +150,7 @@ export function useDashboardPersonalActivity(): DashboardPersonalActivityData {
   }, [analytics.today.activityBreakdown, inFlightSeconds, currentSubject]);
 
   return {
+    status: me?.status ?? "offline",
     isSessionActive,
     isBreak,
     currentSubject,

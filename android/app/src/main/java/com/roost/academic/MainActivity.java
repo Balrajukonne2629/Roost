@@ -43,8 +43,6 @@ public class MainActivity extends BridgeActivity {
                     route = "roost://app" + (route.startsWith("/") ? route : "/" + route);
                 }
                 intent.setData(Uri.parse(route));
-            } else {
-                intent.setData(Uri.parse("roost://app/timer"));
             }
         }
     }

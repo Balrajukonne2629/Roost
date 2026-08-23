@@ -12,6 +12,16 @@ import { roostWidgetBridge } from "@/lib/services/roost-widget-bridge";
 import { timerNotificationService } from "@/lib/services/timer-notification.service";
 import { notificationService } from "@/lib/services/notification.service";
 import { platformNotificationScheduler } from "@/lib/services/platform-notification-scheduler";
+import { SessionSummaryDialog } from "@/components/hive/session-summary-dialog";
+
+export interface SessionSummaryData {
+  subject: string;
+  focus_seconds: number;
+  break_seconds: number;
+  pause_count?: number;
+  started_at: string;
+  ended_at: string;
+}
 
 export type LiveStatus = "studying" | "break" | "coding" | "reading" | "online" | "offline" | "paused";
 
@@ -50,6 +60,8 @@ interface Ctx {
   session: LiveSessionRow | null;
   ready: boolean;
   teamStreak: number;
+  completedSessionSummary: SessionSummaryData | null;
+  dismissSessionSummary: () => void;
   updateMine: (patch: Partial<Omit<LiveSessionRow, "user_id" | "updated_at">>) => Promise<void>;
   logStudySession: (payload: {
     subject: string;
@@ -73,6 +85,8 @@ const LiveCtx = createContext<Ctx | null>(null);
 
 export function LiveSessionsProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
+  const [completedSessionSummary, setCompletedSessionSummary] = useState<SessionSummaryData | null>(null);
+  const dismissSessionSummary = useCallback(() => setCompletedSessionSummary(null), []);
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [sessions, setSessions] = useState<LiveSessionRow[]>([]);
   const [studySessions, setStudySessions] = useState<StudySessionRow[]>([]);
@@ -98,15 +112,31 @@ export function LiveSessionsProvider({ children }: { children: ReactNode }) {
         supabase.from("live_sessions").select("*"),
         supabase.from("study_sessions").select("*"),
       ]);
-      if (cancelled) return;
-      if (p.data) setProfiles(p.data as unknown as Profile[]);
+      let profileList = (p.data as unknown as Profile[]) || [];
+      if (profileList.length === 0 && user) {
+        profileList = [{
+          id: user.id,
+          full_name: user.user_metadata?.full_name || "Balraju Konne",
+          department: "Computer Science",
+          semester: "Sem 6",
+          about: "",
+          skills: [],
+          interests: [],
+          avatar_url: null,
+          daily_goal_hours: 4,
+          weekly_goal_hours: 28,
+          timezone: "Asia/Kolkata",
+        }];
+      }
+      setProfiles(profileList);
       if (s.data) setSessions(s.data as unknown as LiveSessionRow[]);
       if (ss.data) setStudySessions(ss.data as unknown as StudySessionRow[]);
       setReady(true);
     })();
 
+    const channelId = `hive-workspace-${user.id}-${Math.random().toString(36).slice(2, 7)}`;
     const channel = supabase
-      .channel("hive-workspace")
+      .channel(channelId)
       .on("postgres_changes", { event: "*", schema: "public", table: "profiles" }, (payload) => {
         setProfiles((prev) => applyChange(prev, payload, "id"));
       })
@@ -129,14 +159,15 @@ export function LiveSessionsProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
       unsubRepo();
-      supabase.removeChannel(channel);
+      void supabase.removeChannel(channel);
     };
   }, [user]);
 
   // Presence tracking
   useEffect(() => {
     if (!user) return;
-    const channel = supabase.channel("hive-presence", {
+    const presenceChannelId = `hive-presence-${user.id}-${Math.random().toString(36).slice(2, 7)}`;
+    const channel = supabase.channel(presenceChannelId, {
       config: { presence: { key: user.id } },
     });
     channel.on("presence", { event: "sync" }, () => {
@@ -149,7 +180,7 @@ export function LiveSessionsProvider({ children }: { children: ReactNode }) {
       }
     });
     return () => {
-      supabase.removeChannel(channel);
+      void supabase.removeChannel(channel);
     };
   }, [user]);
 
@@ -173,7 +204,21 @@ export function LiveSessionsProvider({ children }: { children: ReactNode }) {
     // Optimistically update local session state
     setSessions((prev) => {
       const idx = prev.findIndex((s) => s.user_id === id);
-      if (idx === -1) return prev;
+      if (idx === -1) {
+        return [
+          ...prev,
+          {
+            user_id: id,
+            status: "studying",
+            subject: "—",
+            session_start: null,
+            break_start: null,
+            notes: null,
+            updated_at: nowIso,
+            ...patch,
+          } as LiveSessionRow,
+        ];
+      }
       const next = prev.slice();
       next[idx] = { ...next[idx], ...patch, updated_at: nowIso };
       return next;
@@ -383,6 +428,79 @@ export function LiveSessionsProvider({ children }: { children: ReactNode }) {
   const me = members.find((m) => m.user_id === user?.id) ?? null;
   const session = user ? sessions.find((s) => s.user_id === user.id) ?? null : null;
 
+  // Reconcile and adopt session state from native Android widget if started/updated outside app
+  const reconcileWidgetState = useCallback(async () => {
+    if (!user) return;
+    try {
+      const widgetState = await roostWidgetBridge.getWidgetSessionState();
+      if (!widgetState) return;
+
+      const isWidgetActive = widgetState.status === "studying" || widgetState.status === "paused";
+      const isAppActive = session?.status === "studying" || session?.status === "paused" || session?.status === "coding" || session?.status === "reading";
+
+      if (isWidgetActive) {
+        const widgetStartMs = widgetState.sessionStart ? new Date(widgetState.sessionStart).getTime() : 0;
+        const appStartMs = session?.session_start ? new Date(session.session_start).getTime() : 0;
+
+        let lastStoppedMs = 0;
+        if (typeof window !== "undefined") {
+          try {
+            lastStoppedMs = parseInt(localStorage.getItem(`roost_last_stopped_${user.id}`) || "0", 10) || 0;
+          } catch {}
+        }
+
+        // If widget session timestamp is older than or equal to our last stopped session, do not resurrect
+        if (widgetStartMs > 0 && widgetStartMs <= lastStoppedMs) {
+          return;
+        }
+
+        if (!isAppActive || widgetStartMs > appStartMs || widgetState.status !== session?.status) {
+          if (widgetState.sessionStart && typeof window !== "undefined") {
+            try {
+              localStorage.setItem(`roost_session_start_${user.id}`, widgetState.sessionStart);
+              localStorage.setItem(`roost_break_sec_${user.id}`, String(widgetState.accumulatedBreakSec || 0));
+            } catch {}
+          }
+
+          await updateMine({
+            status: widgetState.status as LiveStatus,
+            subject: widgetState.subject || "Study Session",
+            session_start: widgetState.sessionStart || new Date().toISOString(),
+            break_start: widgetState.breakStart || null,
+          });
+
+          if (widgetState.status === "studying") {
+            void timerNotificationService.startSession(widgetState.subject || "Study Session", widgetState.elapsedFocusSeconds || 0);
+          } else if (widgetState.status === "paused") {
+            void timerNotificationService.updateSession("paused", widgetState.subject || "Study Session", widgetState.elapsedFocusSeconds || 0);
+          }
+        }
+      }
+    } catch (err) {
+      console.warn("[LiveSessions] reconcileWidgetState error:", err);
+    }
+  }, [user, session, updateMine]);
+
+  useEffect(() => {
+    void reconcileWidgetState();
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        void reconcileWidgetState();
+      }
+    };
+    const onFocus = () => {
+      void reconcileWidgetState();
+    };
+
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("focus", onFocus);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [reconcileWidgetState]);
+
   // Synchronize active study session state & credentials with Roost native widgets
   useEffect(() => {
     if (!user) {
@@ -418,7 +536,11 @@ export function LiveSessionsProvider({ children }: { children: ReactNode }) {
   const startTimer = useCallback(async (newSubject: string, activityId?: string | null, newNotes?: string | null) => {
     const id = meIdRef.current || user?.id;
     if (!id) return;
-    const cleanSub = cleanActivityDisplayName(newSubject) || "Study Session";
+    const cleanSub = cleanActivityDisplayName(newSubject);
+    if (!cleanSub || cleanSub.trim() === "" || cleanSub === "—") {
+      console.warn("[startTimer] Subject is required to start a session.");
+      return;
+    }
     const sessionStart = new Date().toISOString();
     if (typeof window !== "undefined") {
       try {
@@ -534,7 +656,17 @@ export function LiveSessionsProvider({ children }: { children: ReactNode }) {
         // 1. Authoritative persistence FIRST
         await logStudySession(immutableSnapshot);
 
-        // 2. Clear active live session state AFTER persistence confirmed
+        // 2. Trigger Session Summary Card display immediately upon confirmed persistence
+        setCompletedSessionSummary({
+          subject: immutableSnapshot.subject,
+          focus_seconds: immutableSnapshot.focus_seconds,
+          break_seconds: immutableSnapshot.break_seconds,
+          pause_count: immutableSnapshot.pause_count,
+          started_at: immutableSnapshot.started_at,
+          ended_at: immutableSnapshot.ended_at,
+        });
+
+        // 3. Clear active live session state AFTER persistence confirmed
         await updateMine({
           status: "online",
           subject: "—",
@@ -544,7 +676,7 @@ export function LiveSessionsProvider({ children }: { children: ReactNode }) {
           notes: null,
         });
 
-        // 3. Complete notification and dispatch in-app notification
+        // 4. Complete notification and dispatch in-app notification
         await timerNotificationService.completeSession(immutableSnapshot.subject, focusSeconds);
 
         const focusMins = Math.round(focusSeconds / 60);
@@ -558,6 +690,7 @@ export function LiveSessionsProvider({ children }: { children: ReactNode }) {
 
         if (typeof window !== "undefined" && id) {
           try {
+            localStorage.setItem(`roost_last_stopped_${id}`, String(Date.now()));
             localStorage.removeItem(`roost_session_start_${id}`);
             localStorage.removeItem(`roost_break_sec_${id}`);
             if (rawSession?.session_start) {
@@ -567,11 +700,18 @@ export function LiveSessionsProvider({ children }: { children: ReactNode }) {
             }
           } catch {}
         }
-        void roostWidgetBridge.syncSession("online", "—", null, null, 0);
+        await roostWidgetBridge.syncSession("online", "—", null, null, 0);
       } else {
+        if (typeof window !== "undefined" && id) {
+          try {
+            localStorage.setItem(`roost_last_stopped_${id}`, String(Date.now()));
+            localStorage.removeItem(`roost_session_start_${id}`);
+            localStorage.removeItem(`roost_break_sec_${id}`);
+          } catch {}
+        }
         await updateMine({ status: "online", subject: "—", session_start: null, break_start: null });
         await timerNotificationService.dismiss();
-        void roostWidgetBridge.syncSession("online", "—", null, null, 0);
+        await roostWidgetBridge.syncSession("online", "—", null, null, 0);
       }
     } finally {
       isStoppingTimerRef.current = false;
@@ -612,10 +752,12 @@ export function LiveSessionsProvider({ children }: { children: ReactNode }) {
   return (
     <LiveCtx.Provider value={{
       members, me, session, ready, teamStreak,
+      completedSessionSummary, dismissSessionSummary,
       updateMine, logStudySession,
       startTimer, pauseTimer, resumeTimer, stopTimer,
     }}>
       {children}
+      <SessionSummaryDialog summary={completedSessionSummary} onClose={dismissSessionSummary} />
     </LiveCtx.Provider>
   );
 }
@@ -626,6 +768,8 @@ const FALLBACK_LIVE: Ctx = {
   session: null,
   ready: false,
   teamStreak: 0,
+  completedSessionSummary: null,
+  dismissSessionSummary: () => {},
   updateMine: async () => {},
   logStudySession: async () => {},
   startTimer: async () => {},
@@ -683,4 +827,19 @@ export function formatDuration(ms: number) {
   const sec = s % 60;
   const pad = (n: number) => n.toString().padStart(2, "0");
   return `${pad(h)}:${pad(m)}:${pad(sec)}`;
+}
+
+export function formatHumanDuration(seconds: number): string {
+  if (!seconds || seconds <= 0) return "0m";
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  const s = seconds % 60;
+
+  if (h > 0) {
+    return m > 0 ? `${h}h ${m}m` : `${h}h`;
+  }
+  if (m > 0) {
+    return s > 0 ? `${m}m ${s}s` : `${m}m`;
+  }
+  return `${s}s`;
 }

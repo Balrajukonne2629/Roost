@@ -45,6 +45,7 @@ class SupabaseStudySessionsAdapter implements IDataAdapter<StudySessionRow> {
 
   async create(item: Omit<StudySessionRow, "id"> & { id?: string }): Promise<StudySessionRow> {
     console.log("[STUDY_TIMER_TRACE] Step 7: Executing Supabase INSERT request for study_sessions", item);
+
     const { data, error } = await supabase
       .from("study_sessions")
       .insert(item as StudySessionInsert)

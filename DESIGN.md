@@ -88,6 +88,22 @@ font-feature-settings: "cv02", "cv03", "cv04", "cv11";
 
 ---
 
+### 2.3 Three-Tier Text Contrast Hierarchy
+
+To ensure instant glanceability and eliminate visual squinting across high-density dashboard views:
+
+1. **Tier 1: Primary (`text-foreground`)**
+   - **Role**: Headline data, large values, primary subject titles, active numeric metrics.
+   - **Token**: `text-foreground` (100% luminance contrast).
+
+2. **Tier 2: Secondary (`text-foreground/75` or high-contrast `--muted-foreground`)**
+   - **Role**: Glanceable labels (`FOCUS`, `STREAK`, `SESSIONS`, `TEAM`), secondary metric values (`TODAY 0m 0%`), active session descriptions, teammate sub-status labels, weekly progress pacing copy.
+   - **Token**: `text-foreground/75` / `text-foreground/80` (clearly readable at a glance, never styled as faint background chrome).
+
+3. **Tier 3: Tertiary (`text-muted-foreground/60`, `border-border/50`)**
+   - **Role**: Pure structural chrome, subtle container dividers, empty gauge track rings, ambient card backdrops.
+   - **Token**: `text-muted-foreground/60` (faint, strictly non-essential content).
+
 ## 3. Border Radii & Elevation
 
 ### 3.1 Border Radius Tokens

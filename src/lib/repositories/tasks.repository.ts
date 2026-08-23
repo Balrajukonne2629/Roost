@@ -51,7 +51,17 @@ class SupabaseTasksAdapter implements IDataAdapter<TaskRow> {
       .select()
       .single();
 
-    if (error) throw error;
+    if (error) {
+      console.error("❌ [TasksRepository.create] ERROR:", {
+        item,
+        message: error.message,
+        code: error.code,
+        details: error.details,
+        hint: error.hint,
+        errorObj: error,
+      });
+      throw error;
+    }
     return data;
   }
 
@@ -63,7 +73,18 @@ class SupabaseTasksAdapter implements IDataAdapter<TaskRow> {
       .select()
       .single();
 
-    if (error) throw error;
+    if (error) {
+      console.error("❌ [TasksRepository.update] ERROR:", {
+        id,
+        item,
+        message: error.message,
+        code: error.code,
+        details: error.details,
+        hint: error.hint,
+        errorObj: error,
+      });
+      throw error;
+    }
     return data;
   }
 

@@ -1,6 +1,8 @@
 package com.roost.academic.widget
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -13,7 +15,7 @@ import androidx.glance.GlanceTheme
 import androidx.glance.LocalContext
 import androidx.glance.action.ActionParameters
 import androidx.glance.action.actionParametersOf
-import androidx.glance.action.actionStartActivity
+import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
@@ -37,15 +39,12 @@ import androidx.glance.text.FontFamily
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
-import com.roost.academic.MainActivity
 
 class RoostTodayWidget : GlanceAppWidget() {
 
     companion object {
         val LARGE_COMMAND_CENTER = DpSize(260.dp, 200.dp)
         val EXTRA_LARGE = DpSize(320.dp, 260.dp)
-
-        val PARAM_ROUTE = ActionParameters.Key<String>("route")
     }
 
     override val sizeMode: SizeMode = SizeMode.Responsive(
@@ -88,8 +87,8 @@ class RoostTodayWidget : GlanceAppWidget() {
                 .fillMaxSize()
                 .background(RoostTheme.BackgroundColors)
                 .cornerRadius(16.dp)
-                .padding(12.dp)
-                .clickable(actionStartActivity<MainActivity>(actionParametersOf(PARAM_ROUTE to "roost://app/tasks"))),
+                .padding(14.dp)
+                .clickable(actionStartActivity(Intent(Intent.ACTION_VIEW, Uri.parse("roost://app/tasks")))),
             contentAlignment = Alignment.TopStart
         ) {
             Column(modifier = GlanceModifier.fillMaxSize()) {
@@ -145,7 +144,7 @@ class RoostTodayWidget : GlanceAppWidget() {
                     }
                 }
 
-                Spacer(modifier = GlanceModifier.height(4.dp))
+                Spacer(modifier = GlanceModifier.height(6.dp))
 
                 // Hero Focus Stat
                 Row(
@@ -156,25 +155,25 @@ class RoostTodayWidget : GlanceAppWidget() {
                         text = formattedToday,
                         style = TextStyle(
                             color = RoostTheme.TextPrimaryColors,
-                            fontSize = 22.sp,
+                            fontSize = 24.sp,
                             fontWeight = FontWeight.Bold,
                             fontFamily = FontFamily.Monospace
                         )
                     )
-                    Spacer(modifier = GlanceModifier.width(6.dp))
+                    Spacer(modifier = GlanceModifier.width(8.dp))
                     Text(
                         text = "Total Focus",
                         style = TextStyle(
                             color = RoostTheme.TextSecondaryColors,
-                            fontSize = 11.sp,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.Medium
                         )
                     )
                 }
 
-                Spacer(modifier = GlanceModifier.height(6.dp))
+                Spacer(modifier = GlanceModifier.height(8.dp))
 
-                // Subject Breakdown
+                // Subject Breakdown (Read-Only glanceable list)
                 Column(modifier = GlanceModifier.fillMaxWidth().defaultWeight()) {
                     if (breakdownList.isEmpty()) {
                         Box(
@@ -182,7 +181,7 @@ class RoostTodayWidget : GlanceAppWidget() {
                                 .fillMaxWidth()
                                 .background(RoostTheme.ElevatedColors)
                                 .cornerRadius(8.dp)
-                                .padding(8.dp)
+                                .padding(10.dp)
                         ) {
                             Text(
                                 text = "No sessions logged today yet",
@@ -193,12 +192,12 @@ class RoostTodayWidget : GlanceAppWidget() {
                             )
                         }
                     } else {
-                        breakdownList.take(3).forEach { item ->
+                        breakdownList.take(4).forEach { item ->
                             val dur = RoostWidgetStore.formatHumanDuration(item.totalFocusSeconds)
                             Row(
                                 modifier = GlanceModifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 1.5.dp),
+                                    .padding(vertical = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
@@ -221,57 +220,6 @@ class RoostTodayWidget : GlanceAppWidget() {
                                 )
                             }
                         }
-                    }
-                }
-
-                Spacer(modifier = GlanceModifier.height(4.dp))
-
-                // Direct Action Buttons
-                if (!isActive) {
-                    Button(
-                        text = "▶ START FOCUS",
-                        onClick = actionRunCallback<StartFocusActionCallback>(
-                            actionParametersOf(RoostFocusWidget.PARAM_SUBJECT to currentSubject)
-                        ),
-                        colors = ButtonDefaults.buttonColors(
-                            backgroundColor = RoostTheme.AccentColors,
-                            contentColor = RoostTheme.TextPrimaryColors
-                        ),
-                        modifier = GlanceModifier.height(34.dp).fillMaxWidth()
-                    )
-                } else {
-                    Row(modifier = GlanceModifier.fillMaxWidth()) {
-                        if (isRunning) {
-                            Button(
-                                text = "⏸ PAUSE",
-                                onClick = actionRunCallback<PauseFocusActionCallback>(),
-                                colors = ButtonDefaults.buttonColors(
-                                    backgroundColor = RoostTheme.ElevatedColors,
-                                    contentColor = RoostTheme.TextPrimaryColors
-                                ),
-                                modifier = GlanceModifier.height(32.dp).defaultWeight()
-                            )
-                        } else {
-                            Button(
-                                text = "▶ RESUME",
-                                onClick = actionRunCallback<ResumeFocusActionCallback>(),
-                                colors = ButtonDefaults.buttonColors(
-                                    backgroundColor = RoostTheme.StudyingColors,
-                                    contentColor = RoostTheme.TextPrimaryColors
-                                ),
-                                modifier = GlanceModifier.height(32.dp).defaultWeight()
-                            )
-                        }
-                        Spacer(modifier = GlanceModifier.width(6.dp))
-                        Button(
-                            text = "■ STOP",
-                            onClick = actionRunCallback<StopFocusActionCallback>(),
-                            colors = ButtonDefaults.buttonColors(
-                                backgroundColor = RoostTheme.DestructiveColors,
-                                contentColor = RoostTheme.TextPrimaryColors
-                            ),
-                            modifier = GlanceModifier.height(32.dp).defaultWeight()
-                        )
                     }
                 }
             }
@@ -308,7 +256,7 @@ class RoostTodayWidget : GlanceAppWidget() {
             Spacer(modifier = GlanceModifier.height(8.dp))
             Button(
                 text = "OPEN ROOST",
-                onClick = actionStartActivity<MainActivity>(actionParametersOf(PARAM_ROUTE to "roost://app/tasks")),
+                onClick = actionStartActivity(Intent(Intent.ACTION_VIEW, Uri.parse("roost://app/tasks"))),
                 colors = ButtonDefaults.buttonColors(
                     backgroundColor = RoostTheme.AccentColors,
                     contentColor = RoostTheme.TextPrimaryColors

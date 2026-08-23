@@ -35,6 +35,9 @@ export async function askAssistant(options: AskAssistantOptions): Promise<AskAss
       body: { messages: options.messages },
     });
 
+    console.error("EDGE FUNCTION INVOKE ERROR:", JSON.stringify(error, null, 2));
+    console.error("EDGE FUNCTION INVOKE ERROR STATUS/DETAILS:", (error as any)?.context?.status, (error as any)?.context?.body);
+
     if (error) {
       // If function is not yet deployed on local dev or edge, provide a descriptive message
       const msg = error.message || "Failed to reach AI service";

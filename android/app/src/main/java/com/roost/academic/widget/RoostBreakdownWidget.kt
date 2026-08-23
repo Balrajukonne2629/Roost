@@ -1,6 +1,8 @@
 package com.roost.academic.widget
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -12,9 +14,7 @@ import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
 import androidx.glance.LocalContext
 import androidx.glance.LocalSize
-import androidx.glance.action.ActionParameters
-import androidx.glance.action.actionParametersOf
-import androidx.glance.action.actionStartActivity
+import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
@@ -36,15 +36,12 @@ import androidx.glance.text.FontFamily
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
-import com.roost.academic.MainActivity
 
 class RoostBreakdownWidget : GlanceAppWidget() {
 
     companion object {
         val MEDIUM_RECTANGLE = DpSize(240.dp, 130.dp)
         val LARGE_RECTANGLE = DpSize(280.dp, 200.dp)
-
-        val PARAM_ROUTE = ActionParameters.Key<String>("route")
     }
 
     override val sizeMode: SizeMode = SizeMode.Responsive(
@@ -89,7 +86,7 @@ class RoostBreakdownWidget : GlanceAppWidget() {
                 .background(RoostTheme.BackgroundColors)
                 .cornerRadius(16.dp)
                 .padding(12.dp)
-                .clickable(actionStartActivity<MainActivity>(actionParametersOf(PARAM_ROUTE to "roost://app/analytics"))),
+                .clickable(actionStartActivity(Intent(Intent.ACTION_VIEW, Uri.parse("roost://app/analytics")))),
             contentAlignment = Alignment.TopStart
         ) {
             Column(modifier = GlanceModifier.fillMaxSize()) {
@@ -213,19 +210,6 @@ class RoostBreakdownWidget : GlanceAppWidget() {
                         }
                     }
                 }
-
-                Spacer(modifier = GlanceModifier.height(5.dp))
-
-                // Bottom Action Button
-                Button(
-                    text = "▶ START FOCUS SESSION",
-                    onClick = actionStartActivity<MainActivity>(actionParametersOf(PARAM_ROUTE to "roost://app/timer")),
-                    colors = ButtonDefaults.buttonColors(
-                        backgroundColor = RoostTheme.AccentColors,
-                        contentColor = RoostTheme.TextPrimaryColors
-                    ),
-                    modifier = GlanceModifier.height(32.dp).fillMaxWidth()
-                )
             }
         }
     }
@@ -260,7 +244,7 @@ class RoostBreakdownWidget : GlanceAppWidget() {
             Spacer(modifier = GlanceModifier.height(8.dp))
             Button(
                 text = "OPEN ROOST",
-                onClick = actionStartActivity<MainActivity>(actionParametersOf(PARAM_ROUTE to "roost://app/analytics")),
+                onClick = actionStartActivity(Intent(Intent.ACTION_VIEW, Uri.parse("roost://app/analytics"))),
                 colors = ButtonDefaults.buttonColors(
                     backgroundColor = RoostTheme.AccentColors,
                     contentColor = RoostTheme.TextPrimaryColors

@@ -104,6 +104,28 @@ class RoostWidgetPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun updateSuggestedSubjects(call: PluginCall) {
+        val context = context ?: run {
+            call.reject("Context is null")
+            return
+        }
+        val suggestedArr = call.getArray("suggestedSubjects")
+        if (suggestedArr != null) {
+            val list = mutableListOf<String>()
+            for (i in 0 until suggestedArr.length()) {
+                val s = suggestedArr.optString(i)
+                if (!s.isNullOrBlank()) list.add(s)
+            }
+            if (list.isNotEmpty()) {
+                RoostWidgetStore.saveSuggestedSubjects(context, list)
+                RoostWidgetStore.refreshAllWidgets(context)
+            }
+        }
+        val res = JSObject().apply { put("success", true) }
+        call.resolve(res)
+    }
+
+    @PluginMethod
     fun getWidgetSessionState(call: PluginCall) {
         val context = context ?: run {
             call.reject("Context is null")

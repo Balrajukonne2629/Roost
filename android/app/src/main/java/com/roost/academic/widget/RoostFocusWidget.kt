@@ -1,6 +1,8 @@
 package com.roost.academic.widget
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -14,7 +16,7 @@ import androidx.glance.LocalContext
 import androidx.glance.LocalSize
 import androidx.glance.action.ActionParameters
 import androidx.glance.action.actionParametersOf
-import androidx.glance.action.actionStartActivity
+import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
@@ -38,7 +40,6 @@ import androidx.glance.text.FontFamily
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
-import com.roost.academic.MainActivity
 
 class RoostFocusWidget : GlanceAppWidget() {
 
@@ -48,7 +49,6 @@ class RoostFocusWidget : GlanceAppWidget() {
         val LARGE_RECTANGLE = DpSize(280.dp, 200.dp)
 
         val PARAM_SUBJECT = ActionParameters.Key<String>("param_subject")
-        val PARAM_ROUTE = ActionParameters.Key<String>("route")
     }
 
     override val sizeMode: SizeMode = SizeMode.Responsive(
@@ -92,7 +92,7 @@ class RoostFocusWidget : GlanceAppWidget() {
                 .background(RoostTheme.BackgroundColors)
                 .cornerRadius(16.dp)
                 .padding(if (isCompact) 10.dp else 14.dp)
-                .clickable(actionStartActivity<MainActivity>(actionParametersOf(PARAM_ROUTE to "roost://app/timer"))),
+                .clickable(actionStartActivity(Intent(Intent.ACTION_VIEW, Uri.parse("roost://app/timer")))),
             contentAlignment = Alignment.Center
         ) {
             if (isCompact) {
@@ -129,6 +129,18 @@ class RoostFocusWidget : GlanceAppWidget() {
         elapsedText: String,
         todayHuman: String
     ) {
+        val context = LocalContext.current
+        val suggestedSubjects = RoostWidgetStore.getSuggestedSubjects(context).take(4)
+        val selectedSubject = if (isActive) {
+            subject
+        } else {
+            val stored = RoostWidgetStore.getSubject(context)
+            if (stored.isNotBlank() && stored != "—" && !stored.equals("Study Session", ignoreCase = true)) {
+                stored
+            } else {
+                suggestedSubjects.firstOrNull() ?: ""
+            }
+        }
         val statusColor = RoostTheme.getStatusColor(status)
 
         Column(
@@ -174,7 +186,7 @@ class RoostFocusWidget : GlanceAppWidget() {
 
             // Subject / Today Label
             Text(
-                text = if (isActive) subject else "Today's Focus",
+                text = if (isActive) subject else (selectedSubject.ifEmpty { "Today's Focus" }),
                 maxLines = 1,
                 style = TextStyle(
                     color = if (isActive) RoostTheme.AccentColors else RoostTheme.TextSecondaryColors,
@@ -187,17 +199,30 @@ class RoostFocusWidget : GlanceAppWidget() {
 
             // Action Buttons
             if (!isActive) {
-                Button(
-                    text = "▶ START",
-                    onClick = actionRunCallback<StartFocusActionCallback>(
-                        actionParametersOf(PARAM_SUBJECT to (subject.ifEmpty { "General Study" }))
-                    ),
-                    colors = ButtonDefaults.buttonColors(
-                        backgroundColor = RoostTheme.AccentColors,
-                        contentColor = RoostTheme.TextPrimaryColors
-                    ),
-                    modifier = GlanceModifier.height(32.dp).fillMaxWidth()
-                )
+                val chipSubject = if (selectedSubject.isNotBlank()) selectedSubject else "DSA"
+                Box(
+                    modifier = GlanceModifier
+                        .background(RoostTheme.AccentColors)
+                        .cornerRadius(8.dp)
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                        .clickable(
+                            actionRunCallback<StartFocusActionCallback>(
+                                actionParametersOf(PARAM_SUBJECT to chipSubject)
+                            )
+                        )
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "▶ $chipSubject",
+                        maxLines = 1,
+                        style = TextStyle(
+                            color = RoostTheme.TextPrimaryColors,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    )
+                }
             } else {
                 Row(
                     modifier = GlanceModifier.fillMaxWidth(),
@@ -249,7 +274,18 @@ class RoostFocusWidget : GlanceAppWidget() {
         elapsedText: String,
         todayHuman: String
     ) {
-        val suggestedSubjects = listOf("DSA", "Math", "OS", "General")
+        val context = LocalContext.current
+        val suggestedSubjects = RoostWidgetStore.getSuggestedSubjects(context).take(4)
+        val selectedSubject = if (isActive) {
+            subject
+        } else {
+            val stored = RoostWidgetStore.getSubject(context)
+            if (stored.isNotBlank() && stored != "—" && !stored.equals("Study Session", ignoreCase = true)) {
+                stored
+            } else {
+                suggestedSubjects.firstOrNull() ?: ""
+            }
+        }
         val statusColor = RoostTheme.getStatusColor(status)
 
         Column(
@@ -315,64 +351,70 @@ class RoostFocusWidget : GlanceAppWidget() {
                         )
                     )
                     Text(
-                        text = if (isActive) subject else "Select a subject to start session",
+                        text = if (isActive) subject else "Tap a subject to start focus:",
                         maxLines = 1,
                         style = TextStyle(
                             color = if (isActive) RoostTheme.AccentColors else RoostTheme.TextMutedColors,
-                            fontSize = 12.sp,
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.Medium
                         )
                     )
                 }
             }
 
-            // Subject Selector Chips (When idle)
+            // Action Row
             if (!isActive) {
                 Row(
-                    modifier = GlanceModifier.fillMaxWidth().padding(vertical = 2.dp),
+                    modifier = GlanceModifier.fillMaxWidth().padding(top = 2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    suggestedSubjects.forEach { chipSubject ->
-                        val isSelected = chipSubject.equals(subject, ignoreCase = true)
+                    val displayChips = suggestedSubjects.take(2)
+                    displayChips.forEach { chipSubject ->
                         Box(
                             modifier = GlanceModifier
-                                .background(if (isSelected) RoostTheme.AccentColors else RoostTheme.ElevatedColors)
-                                .cornerRadius(6.dp)
-                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                                .background(RoostTheme.ElevatedColors)
+                                .cornerRadius(8.dp)
+                                .padding(horizontal = 8.dp, vertical = 6.dp)
                                 .clickable(
-                                    actionRunCallback<SelectSubjectActionCallback>(
+                                    actionRunCallback<StartFocusActionCallback>(
                                         actionParametersOf(PARAM_SUBJECT to chipSubject)
                                     )
                                 )
+                                .defaultWeight(),
+                            contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = chipSubject,
+                                text = "▶ $chipSubject",
+                                maxLines = 1,
                                 style = TextStyle(
-                                    color = if (isSelected) RoostTheme.TextPrimaryColors else RoostTheme.TextSecondaryColors,
-                                    fontSize = 10.sp,
+                                    color = RoostTheme.TextPrimaryColors,
+                                    fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold
                                 )
                             )
                         }
-                        Spacer(modifier = GlanceModifier.width(4.dp))
+                        Spacer(modifier = GlanceModifier.width(6.dp))
+                    }
+                    Box(
+                        modifier = GlanceModifier
+                            .background(RoostTheme.AccentColors)
+                            .cornerRadius(8.dp)
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                            .clickable(actionStartActivity(Intent(Intent.ACTION_VIEW, Uri.parse("roost://app/timer"))))
+                            .width(64.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "+ More",
+                            maxLines = 1,
+                            style = TextStyle(
+                                color = RoostTheme.TextPrimaryColors,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        )
                     }
                 }
-                Spacer(modifier = GlanceModifier.height(3.dp))
-            }
-
-            // Direct Action Buttons
-            if (!isActive) {
-                Button(
-                    text = "▶ START FOCUS",
-                    onClick = actionRunCallback<StartFocusActionCallback>(
-                        actionParametersOf(PARAM_SUBJECT to subject)
-                    ),
-                    colors = ButtonDefaults.buttonColors(
-                        backgroundColor = RoostTheme.AccentColors,
-                        contentColor = RoostTheme.TextPrimaryColors
-                    ),
-                    modifier = GlanceModifier.height(34.dp).fillMaxWidth()
-                )
             } else {
                 Row(
                     modifier = GlanceModifier.fillMaxWidth(),
@@ -444,7 +486,7 @@ class RoostFocusWidget : GlanceAppWidget() {
             Spacer(modifier = GlanceModifier.height(8.dp))
             Button(
                 text = "OPEN ROOST",
-                onClick = actionStartActivity<MainActivity>(actionParametersOf(PARAM_ROUTE to "roost://app/timer")),
+                onClick = actionStartActivity(Intent(Intent.ACTION_VIEW, Uri.parse("roost://app/timer"))),
                 colors = ButtonDefaults.buttonColors(
                     backgroundColor = RoostTheme.AccentColors,
                     contentColor = RoostTheme.TextPrimaryColors
@@ -462,7 +504,7 @@ class SelectSubjectActionCallback : ActionCallback {
         glanceId: GlanceId,
         parameters: ActionParameters
     ) {
-        val subject = parameters[RoostFocusWidget.PARAM_SUBJECT] ?: "DSA"
+        val subject = parameters[RoostFocusWidget.PARAM_SUBJECT] ?: return
         RoostWidgetStore.setSelectedSubject(context, subject)
     }
 }
@@ -473,7 +515,10 @@ class StartFocusActionCallback : ActionCallback {
         glanceId: GlanceId,
         parameters: ActionParameters
     ) {
-        val subject = parameters[RoostFocusWidget.PARAM_SUBJECT] ?: "DSA"
+        val subject = parameters[RoostFocusWidget.PARAM_SUBJECT]
+        if (subject.isNullOrBlank() || subject == "—" || subject.equals("Study Session", ignoreCase = true)) {
+            return
+        }
         RoostWidgetStore.startSessionDirect(context, subject)
     }
 }

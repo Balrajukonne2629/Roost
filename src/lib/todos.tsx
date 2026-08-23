@@ -212,7 +212,20 @@ export function TodosProvider({ children }: { children: ReactNode }) {
   }, [user, todos]);
 
   const update: Ctx["update"] = useCallback(async (id, patch) => {
+    // Centralize completed_at/progress when status transitions to/from "done"
+    // so every caller (TaskEditor, toggleDone, etc.) gets correct values automatically.
+    const statusEnrichment: Record<string, unknown> = {};
+    if ("status" in patch) {
+      const existing = todos.find((t) => t.id === id);
+      if (patch.status === "done" && existing?.status !== "done") {
+        statusEnrichment.completed_at = new Date().toISOString();
+        statusEnrichment.progress = 100;
+      } else if (patch.status !== "done" && existing?.status === "done") {
+        statusEnrichment.completed_at = null;
+      }
+    }
     const updatedPatch = {
+      ...statusEnrichment,
       ...patch,
       updated_at: new Date().toISOString(),
     };
@@ -231,6 +244,16 @@ export function TodosProvider({ children }: { children: ReactNode }) {
       } catch (error: any) {
         // Roll back optimistic state on failure
         setTodos(previousTodos);
+        console.error("❌ [useTodos.update] Update failed:", {
+          id,
+          patch: updatedPatch,
+          error,
+          message: error?.message,
+          code: error?.code,
+          details: error?.details,
+          hint: error?.hint,
+          status: error?.status,
+        });
         logDiagnostic("TODOS", "Failed to update task", {
           id,
           patch: updatedPatch,
@@ -243,7 +266,7 @@ export function TodosProvider({ children }: { children: ReactNode }) {
         });
         const userMsg = error?.message?.includes("row-level security")
           ? "You don't have permission to update this task."
-          : (error instanceof Error ? error.message : "Couldn't update task. Please try again.");
+          : (error?.message ? `Update failed: ${error.message} (${error.code || 'ERR'})` : (error instanceof Error ? error.message : "Couldn't update task. Please try again."));
         toast.error(userMsg);
         throw error;
       }

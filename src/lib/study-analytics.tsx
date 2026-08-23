@@ -285,6 +285,19 @@ export function useStudyAnalytics(): StudyAnalytics {
         0
       );
 
+      // Extract top dynamic recent/frequent subjects for Focus widget chips
+      const recentSubjects: string[] = Array.from(
+        new Set(
+          mergedRows
+            .map((r: SessionRow) => (r.study_activities?.name || r.subject || "").trim())
+            .filter((s: string) => s && s !== "—" && s !== "Study Session" && s !== "General Study")
+        )
+      ).slice(0, 4);
+
+      if (recentSubjects.length > 0) {
+        void roostWidgetBridge.syncSuggestedSubjects(recentSubjects);
+      }
+
       setState({
         today: todayStats,
         yesterday: compute(yesterdayRows, user.id),
@@ -309,8 +322,9 @@ export function useStudyAnalytics(): StudyAnalytics {
       refresh();
     });
 
+    const channelId = `study-sessions-analytics-${user.id}-${Math.random().toString(36).slice(2, 7)}`;
     const channel = supabase
-      .channel("study-sessions-analytics-realtime")
+      .channel(channelId)
       .on("postgres_changes", { event: "*", schema: "public", table: "study_sessions" }, (payload) => {
         console.log("[STUDY_TIMER_TRACE] Step 14: Realtime postgres_changes event received on study_sessions", payload);
         refresh();
@@ -319,7 +333,7 @@ export function useStudyAnalytics(): StudyAnalytics {
 
     return () => {
       unsubRepo();
-      supabase.removeChannel(channel);
+      void supabase.removeChannel(channel);
     };
   }, [user, refresh]);
 

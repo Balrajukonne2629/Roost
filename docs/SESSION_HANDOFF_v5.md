@@ -1,6 +1,6 @@
 # Roost Session Handoff — v5.0 Transition
 
-**Timestamp**: 2026-08-22T18:15:00+05:30  
+**Timestamp**: 2026-08-22T23:20:00+05:30  
 **Current Version**: 4.2.0  
 **Target Milestone**: v5.0 (Hive Intelligence + Hive Assistant)
 
@@ -8,87 +8,84 @@
 
 ## 1. Summary of Completed Work (This Session)
 
-### A. Dashboard Command Center Blocks (Phase 2)
-- **Built & Tested**:
-  - `src/components/dashboard/common/dashboard-card.tsx` (standardized responsive card container)
-  - `src/components/dashboard/common/dashboard-skeleton.tsx` (loading skeleton)
-  - `src/components/dashboard/common/dashboard-error-state.tsx` (error boundary fallback)
-  - `src/components/dashboard/hooks/use-dashboard-tasks.ts` + `src/components/dashboard/blocks/tasks-block.tsx`
-  - `src/components/dashboard/hooks/use-dashboard-calendar.ts` + `src/components/dashboard/blocks/calendar-block.tsx` (7-day lookahead window)
-  - `src/components/dashboard/hooks/use-dashboard-personal-activity.ts` + `src/components/dashboard/blocks/personal-activity-block.tsx`
+### A. Hive Intelligence Phase 2 Architecture (Deepening Analytics & Synthesis)
+1. **Generic Window Comparison Primitive (`compareWindows`)**:
+   - Implemented pure function in `src/lib/analytics-engine.ts` supporting arbitrary time-window or predicate partitioning, key-based grouping, and custom value aggregation.
+   - Refactored `queryWeekOverWeekConsistency` to use `compareWindows` internally while maintaining 100% output contract and basis compatibility.
+2. **Phase 2 Query Functions (`src/lib/analytics-engine.ts`)**:
+   - `queryDayOfWeekPattern`: Buckets study sessions by weekday (`Sunday`–`Saturday`), calculates total/average focus durations, and finds most/least productive days (`insight`, requires $\ge 7\text{d}$ history).
+   - `queryActivityDecline`: Evaluates current 7d vs prior 7d per subject activity using `compareWindows`, calculates `daysSinceLastSession`, `percentDrop`, and flags $>50\%$ drops (`insight`).
+   - `queryGoalPacing` & `queryAllGoalsPacing`: Evaluates active weekly, monthly, and activity goals, calculating daily burn rate, remaining hours, required pace vs current pace, and `onTrack` boolean projection (`calculation`).
+   - `queryTaskActivityBreakdown`: Groups pending tasks by `activity_id`, surfaces overdue tasks, and calculates staleness (tasks with no due date created $\ge 7\text{d}$ ago) (`fact`).
+3. **Pure Cross-Entity Recommendation Engine (`generateRecommendations`)**:
+   - Pure synthesis layer consuming ONLY typed outputs from `goalPacing`, `activityDecline`, `taskBreakdown`, `subjectExtremes`, and `calendarEvents` (never raw database rows).
+   - Enforces uniform join keys via `activityId` (matching `public.study_activities(id)`) with canonical `activityName` fallback.
+   - 6 Fixed Rule Templates:
+     1. `goal_risk` (High): Goal behind required daily pace + matching activity declining $>50\%$.
+     2. `stale_task` (High): Pending tasks stale/overdue for an activity + zero recent study hours.
+     3. `calendar_prep` (High): Upcoming calendar event within 7 days for a neglected/least-focused subject.
+     4. `pacing_boost` (Medium): Weekly goal pacing deficit with $\le 3$ days remaining.
+     5. `focus_balance` (Low): Severe imbalance across subjects ($\ge 4\times$ spread with $< 1\text{h}$ on least focused).
+     6. `stale_task` (Medium): Overdue task backlog ($\ge 3$ overdue tasks).
+   - Strictly returns `[]` with `totalCount: 0` when user progress is healthy/on track.
+4. **Deterministic Router Expansion (`src/lib/hive-intent-router.ts`)**:
+   - Added 4 new intents (`day_pattern`, `activity_decline`, `goal_pacing`, `recommendations`) with prioritized pattern matching (specific synthesis/pacing before catchalls).
+   - Multi-entity context execution in `routeAndExecuteHiveQuery()` with zero LLM hallucinations and zero token cost.
 
-### B. Study Timer Persistence Bug Fix (P0 Root Cause)
-1. **Proactive JWT Refresh**: Updated `logStudySession()` in `src/lib/study-analytics.tsx` to call `supabase.auth.getSession()` and await `supabase.auth.refreshSession()` before `studySessionsRepository.create()` if the session token is expired or expires in $<120\text{s}$.
-2. **Offline Union in Analytics UI**: Updated `src/lib/study-analytics.tsx` (`useStudyAnalytics`) to union `getOfflineStudySessions()` with remote rows (deduped by ID), ensuring in-flight and mid-sync sessions are visible immediately without UI drops.
-3. **Session Start Null-Guard**: Enhanced `stopTimer()` in `src/lib/live-sessions.tsx` and `stop()` in `src/components/hive/study-timer.tsx` to fall back to `localStorage.getItem(\`roost_session_start_${userId}\`)` if the active React session object is temporarily null or unmounted.
-
-### C. Database Migration & RLS Security Fix
-- Applied `supabase/migrations/20260822180000_add_study_sessions_activity_idx_and_shared_activities_policy.sql`:
-  - Composite partial index `idx_study_sessions_user_activity` on `study_sessions(user_id, activity_id) WHERE activity_id IS NOT NULL`.
-  - Additive RLS policy `study_activities_select_shared_todos` resolving cross-user shared todo activity visibility without leaking private custom activities.
-
-### D. Hive Intelligence Analytics Layer (Pure Calculation Engine)
-- Extended `src/lib/analytics-engine.ts` with pure calculation functions strictly adhering to the output contract:
-  - Return type: `{ type: "fact" | "calculation" | "insight" | "recommendation", value: T, basis: string, status?: string }`
-  - Strict data-point guards: Requires $\ge 2$ comparative data points to emit `"insight"` or `"recommendation"`; otherwise flags `"insufficient_data"`.
-- Functions implemented:
-  1. `queryActivityHours`: Aggregates hours all-time, this week, and this month per normalized activity.
-  2. `querySubjectFocusExtremes`: Computes least and most focused subjects with duration comparison.
-  3. `queryWeekOverWeekConsistency`: Compares current 7-day window with prior 7-day window (session count + focus duration delta).
-  4. `queryGoalProgress`: Correlates actual focus hours with configured goals in `study_goals`.
-  5. `queryPendingTaskSummary`: Aggregates active tasks, overdue counts, and top priorities.
-  6. `queryRecapSummary`: Multi-entity time-bucket aggregator across `study_sessions`, `todos` (with legacy null `completed_at` handling), and `calendar_events` for daily, weekly, and monthly recaps.
-
-### E. Hive Intent Router (Client-Side Deterministic Dispatch)
-- Built `src/lib/hive-intent-router.ts`:
-  - Deterministically pattern-matches natural language questions to pure `analytics-engine.ts` query functions.
-  - Extracts subject/activity names and timeframes (`today`, `this_week`, `this_month`, `all_time`, etc.).
-  - Executes pure mathematical query functions directly with zero LLM hallucinations and zero token cost.
-  - Returns `unsupported_request` for unmatched/ambiguous queries.
-- Added strict architectural constraint to `supabase/functions/ai-assistant/index.ts` and `src/lib/services/ai-assistant.service.ts` forbidding `SUPABASE_SERVICE_ROLE_KEY`.
-
-### F. Android Home-Screen Widgets Rebuild (Jetpack Glance)
-1. **Security Hardening**: Deprecated `RoostWidgetHttpSync.kt` and eliminated direct unauthenticated REST calls from native widget callbacks. Native buttons now mutate local `SharedPreferences` and refresh widgets locally via `GlanceAppWidget.updateAll()`. Authoritative writes are handled exclusively by `LiveSessionsProvider` with valid auth.
-2. **State Synchronization Bridge**: Connected `roostWidgetBridge.syncSession(...)` into `startTimer()`, `pauseTimer()`, `resumeTimer()`, `stopTimer()`, and added a reactive `useEffect` listener in `LiveSessionsProvider`.
-3. **Modern Design System**: Replaced legacy colors in `RoostTheme.kt` with `DESIGN.md` Slate tokens (`#020617`, `#0F172A`, `#1E293B`, `#334155`, `#F1F5F9`) and status accents (`#10B981`, `#F59E0B`, `#6366F1`, `#06B6D4`).
-4. **Glance Layouts**: Rebuilt `RoostFocusWidget.kt` (Small 2x1/2x2, Medium 4x2), `RoostTodayWidget.kt` (Command Center 4x4), and `RoostBreakdownWidget.kt` (Breakdown 4x2/4x4) with `SizeMode.Responsive`, 16.dp corner radius, and tabular typography.
-5. **Compilation**: Verified clean native Gradle compilation with `./gradlew assembleDebug` (Debug APK built).
-
-### G. Ponytail Simplification Cleanup
-- Replaced duplicate `fmtDuration` helper functions with `formatHumanHours` from `analytics-engine.ts`.
-- Simplified task priority switch statement to map lookup.
-- Simplified Map initialization logic in `analytics-engine.ts`.
-- Net diff reduction: **-24 lines**.
+### B. Hive Grounding Interlock & Previous Session Additions
+1. **Grounding Interlock (`src/routes/assistant.tsx`)**: Pre-executes deterministic queries before AI chat dispatch, grounding the assistant with verified facts.
+2. **Item 2 Intents**: Implemented and wired `queryStreak`, `queryFocusRatio`, `queryCalendarEvents`, and `queryTodaySessionList`.
+3. **Desktop (Tauri) App Launched & Configured**: Fixed Vite dev port to `8080` in `src-tauri/tauri.conf.json`.
 
 ---
 
-## 2. Verified Baseline Metrics
+## 2. Supported Hive Intelligence Query Intents (Full Roster)
+
+All 14 intents are deterministically classified and executed without LLM cost:
+
+| # | Intent Key | Query Function | Telemetry Type | Description / Sample Query |
+| :- | :--- | :--- | :--- | :--- |
+| 1 | `activity_hours` | `queryActivityHours` | `calculation` | Total hours studied (all-time, week, month, or subject) |
+| 2 | `subject_extremes` | `querySubjectFocusExtremes` | `insight` | Most and least focused subjects (requires $\ge 2$ subjects) |
+| 3 | `consistency` | `queryWeekOverWeekConsistency` | `insight` | 7d vs prior 7d session count and duration delta |
+| 4 | `goal_progress` | `queryGoalProgress` | `calculation` | Progress percentage towards active goals |
+| 5 | `pending_tasks` | `queryPendingTaskSummary` | `fact` | Open tasks, top priorities, overdue task count |
+| 6 | `recap` | `queryRecapSummary` | `insight` | Multi-entity daily, weekly, or monthly recap summary |
+| 7 | `streak` | `queryStreak` | `fact` | Consecutive daily study streak |
+| 8 | `focus_ratio` | `queryFocusRatio` | `calculation` | Ratio of focus seconds vs break seconds |
+| 9 | `calendar_events` | `queryCalendarEvents` | `fact` | Upcoming schedule, exams, and calendar events |
+| 10 | `today_session_list` | `queryTodaySessionList` | `fact` | Today's individual study session breakdown and totals |
+| 11 | `day_pattern` | `queryDayOfWeekPattern` | `insight` | Most and least productive day of the week |
+| 12 | `activity_decline` | `queryActivityDecline` | `insight` | Subjects with $>50\%$ drop or neglected study time |
+| 13 | `goal_pacing` | `queryAllGoalsPacing` | `calculation` | Daily burn rate, projected completion, onTrack status |
+| 14 | `recommendations` | `generateRecommendations` | `recommendation` | Tailored actionable advice synthesized from 1–13 |
+
+---
+
+## 3. Verified Baseline Metrics
 
 | Verification Gate | Command | Result |
 | :--- | :--- | :--- |
 | TypeScript Check | `npx tsc --noEmit` | **0 errors, 0 warnings** |
-| Test Suite | `npm test` | **126 / 126 Passed (100%)** |
-| Android Build | `.\gradlew assembleDebug` | **BUILD SUCCESSFUL** |
+| Test Suite | `npm test` | **151 / 151 Passed (100%)** |
+| Desktop App | Tauri Hot-Reload Dev | **Running on port 8080** |
 
 ---
 
-## 3. Pending & Open Items
+## 4. Database Migrations Status
 
-1. **Production Manual Verification of 2.4hr Timer Bug**:
-   - User to run a live $>1\text{ hr}$ session on production Supabase, trigger stop after JWT expiration, and confirm row persistence in `public.study_sessions`.
-2. **Android Widget On-Device / Emulator Runtime Verification**:
-   - Verify widget layout, responsive resizing, and tap deep links (`roost://app/timer`, `roost://app/tasks`, `roost://app/analytics`) on real Android launcher.
-3. **Goals Block "Behind Pace" Threshold**:
-   - Need user confirmation on the exact threshold factor (e.g. $0.75$) for pace status before implementing `goals-block.tsx`.
-4. **Remaining Dashboard Blocks (Phase 2)**:
-   - `goals-block.tsx`
-   - `team-block.tsx` (using `team-presence.service.ts` channels `room:team_presence` and `team_activities`)
-5. **Hive Assistant (v5.0 Next Milestone)**:
-   - NL prompt parsing, AI chat UI, Edge Functions, and `ai-assistant.service.ts` integration not yet started.
+- **Migration 20260819000000 + Follow-ups**: **APPLIED & VERIFIED LIVE** (2026-08-23)
+  - All foundation columns confirmed queryable and live on Supabase:
+    - `profiles.timezone`
+    - `study_sessions.checkpoint_seconds`, `study_sessions.pause_count`, `study_sessions.session_outcome`, `study_sessions.activity_id`
+    - `todos.completed_at`, `todos.activity_id`
+    - Composite performance indexes and shared-activity RLS policies.
+  - All repository sanitizer stopgaps removed from `study-sessions.repository.ts` and `tasks.repository.ts`. Full end-to-end field persistence restored.
 
 ---
 
-## 4. Known Risks & Caveats
+## 5. Known Risks & Open Items
 
-- **Android Widget Runtime vs Build**: Kotlin code and resources compile cleanly into APK, but interactive Glance callbacks and broadcast intents must be tested on physical hardware / emulator to verify launcher lifecycle behavior.
-- **Clock Drift on Local Storage**: If a user device experiences significant system clock skew while offline, session duration math relies on the device timestamp until synced with the server.
+- **HELD / FUTURE TASKS (Do not start yet)**:
+  - Calendar vs Actual study comparison (held).
+  - LLM-removal / action-intent execution (e.g. start timer via assistant).

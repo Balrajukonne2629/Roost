@@ -54,6 +54,10 @@ interface IRoostWidgetPlugin {
     breakdown: WidgetBreakdownItem[];
   }): Promise<{ success: boolean }>;
 
+  updateSuggestedSubjects(options: {
+    suggestedSubjects: string[];
+  }): Promise<{ success: boolean }>;
+
   getWidgetSessionState(): Promise<WidgetSessionState>;
 }
 
@@ -137,6 +141,15 @@ class RoostWidgetBridge {
       });
     } catch (err) {
       console.warn("[RoostWidgetBridge] updateAnalytics failed:", err);
+    }
+  }
+
+  public async syncSuggestedSubjects(subjects: string[]): Promise<void> {
+    if (!this.isNative || !subjects?.length) return;
+    try {
+      await NativeWidgetPlugin.updateSuggestedSubjects({ suggestedSubjects: subjects });
+    } catch (err) {
+      console.warn("[RoostWidgetBridge] updateSuggestedSubjects failed:", err);
     }
   }
 

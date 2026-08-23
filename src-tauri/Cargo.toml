@@ -1,6 +1,6 @@
 [package]
 name = "roost-desktop"
-version = "4.2.0"
+version = "5.0.0"
 description = "Roost Academic Productivity Desktop Client"
 authors = ["Roost Team"]
 edition = "2021"

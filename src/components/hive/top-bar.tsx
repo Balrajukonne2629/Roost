@@ -37,27 +37,25 @@ function DesktopLiveSessionPill() {
   if (!isSessionActive || !me.session_start) return null;
 
   const sessionMs = getMemberSessionMs(me, now, user?.id || "");
-  const subjectLabel = me.subject && me.subject !== "—" ? me.subject : me.status;
   const isBreak = me.status === "break" || me.status === "paused";
 
   return (
     <button
       onClick={() => navigate({ to: "/timer" })}
       className={cn(
-        "hidden lg:flex items-center gap-2 px-3 py-1 rounded-full border text-xs font-medium transition-all hover:bg-accent/80 cursor-pointer shrink-0",
+        "hidden lg:flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-medium transition-all hover:bg-accent/80 cursor-pointer shrink-0 shadow-xs",
         isBreak
-          ? "border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400"
-          : "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+          ? "border-status-break/30 bg-status-break/10 text-status-break"
+          : "border-status-studying/30 bg-status-studying/10 text-status-studying"
       )}
       title="View Active Study Session"
     >
       <span
         className={cn(
-          "w-2 h-2 rounded-full shrink-0",
-          isBreak ? "bg-amber-500" : "bg-emerald-500 animate-pulse"
+          "w-1.5 h-1.5 rounded-full shrink-0",
+          isBreak ? "bg-status-break" : "bg-status-studying animate-pulse"
         )}
       />
-      <span className="truncate max-w-[130px] font-medium text-foreground">{subjectLabel}</span>
       <span className="font-mono text-[11px] tabular-nums font-semibold shrink-0">
         {formatDuration(sessionMs)}
       </span>
