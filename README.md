@@ -1,6 +1,31 @@
-# Roost Academic
+# Roost Academic · v5.0
 
 A calm, private academic operating system for small student teams (2–5 members) — studying, projects, notes, GATE prep, and deadlines in one offline-first workspace.
+
+---
+
+## 🚀 What's New in v5.0
+
+**Hive Intelligence** — Ask questions about your study data in plain language. 14+ query types (hours, streaks, recaps, goal pacing, recommendations) computed instantly and locally — no AI API, no cost, no hallucination risk.
+
+**Redesigned Dashboard** — Cleaner two-column layout, combined activity/session cards, automatic session summary on completion.
+
+**Android Widgets Rebuilt** — Live updates while studying, proper light/dark theming, working deep links, dynamic subject suggestions.
+
+**Study Wellbeing** — New monthly heatmap view with day drill-down, alongside existing 7-day chart.
+
+**Core fixes** — Long study sessions now save reliably, task completion tracking fixed, correct default screen on launch, and multiple smaller UI/data bugs resolved.
+
+---
+
+## 🛠️ Tech Stack
+
+- **Frontend & Routing**: React 19, TanStack Start, TanStack Router, TanStack Query
+- **Styling**: Tailwind CSS v4 with OKLCH academic slate-blue color tokens
+- **Backend & Realtime**: Supabase (PostgreSQL, Row-Level Security, Realtime Presence & Broadcast)
+- **Mobile Client**: Capacitor 7 (Android) with Jetpack Compose & Glance AppWidgets
+- **Desktop Client**: Tauri v2 (Windows NSIS/MSI installers)
+- **Architecture**: Repository Pattern, Local Caching, Offline-First Sync Queue Engine
 
 ---
 
@@ -42,7 +67,8 @@ Roost Academic follows a clean, modular **Repository & Offline-First Pattern**. 
 ```
 src/
 ├── components/          # Reusable UI components & Layouts
-│   ├── hive/            # App Shell, Sidebar, Navigation, Timer, Quick-Add
+│   ├── hive/            # App Shell, Sidebar, Navigation, Timer, Session Summary
+│   ├── dashboard/       # Redesigned Dashboard cards & activity blocks
 │   └── ui/              # Radix UI Primitives (Button, Dialog, Badge, Tabs, etc.)
 ├── lib/
 │   ├── offline/         # Offline-First Core Architecture
@@ -67,43 +93,52 @@ src/
 │   │   ├── activity.repository.ts
 │   │   ├── presence.repository.ts
 │   │   └── notification.repository.ts
-│   └── services/        # Central Services & Hooks
-│       ├── team-presence.service.ts
-│       ├── notification.service.ts
-│       ├── timer-notification-provider.interface.ts
-│       ├── web-timer-notification.provider.ts
-│       └── timer-notification.service.ts
+│   ├── analytics-engine.ts # Deterministic metrics & recommendations engine
+│   └── hive-intent-router.ts # 14+ intent NLP classifier for Hive Intelligence
 └── routes/              # TanStack Start Route Definitions
-    ├── index.tsx                 # Dashboard
+    ├── index.tsx                 # Redesigned Dashboard
     ├── timer.tsx                 # Study Timer
     ├── calendar.tsx              # Team Calendar
     ├── tasks.tsx                 # Tasks & Kanban
     ├── vault.tsx                 # Knowledge Vault
     ├── activity.tsx              # Team Activity Feed
     ├── team.tsx                  # Team Presence
+    ├── assistant.tsx             # Hive Intelligence Assistant
     ├── notifications.tsx         # Notification Center
     ├── sync-center.tsx           # Offline Sync Center
     ├── offline-downloads.tsx     # Offline Vault Downloads Manager
     ├── sync-diagnostics.tsx      # Conflict Resolution & Diagnostics
-    └── wellbeing.tsx             # Study Wellbeing & Goals
+    └── wellbeing.tsx             # Study Wellbeing & Heatmap
 ```
 
 ---
 
 ## ⚡ Core Features
 
-### 1. Offline-First Architecture & Sync Engine
+### 1. Hive Intelligence (`/assistant`)
+- **Deterministic Natural Language Interface**: 14+ distinct intent classifications (activity hours, streaks, focus ratios, pacing, recaps, and multi-entity recommendations).
+- **100% Client-Side Computation**: Instant queries directly on synced study sessions, tasks, goals, and calendar events with zero API latency, zero cost, and zero hallucination risk.
+
+### 2. Redesigned Dashboard (`/`)
+- **Two-Column Responsive Layout**: Streamlined desktop view preserving clean mobile single-column stacking.
+- **Unified Personal Activity & Session Controls**: Live timer controls, subject selection chips, and automatic session completion summary dialog.
+
+### 3. Study Wellbeing & Monthly Heatmap (`/wellbeing`)
+- **Interactive Focus Visualizer**: Seamless toggle between 7-Day Bar Chart and Monthly Activity Heatmap.
+- **Calendar Day Drill-Down**: Click any tile to inspect exact per-subject study breakdown, session counts, and pacing progress.
+
+### 4. Native Android Widgets (Glance)
+- **Interactive Home Screen Controls**: Dedicated Focus Widget with single-action start/pause/stop triggers and dynamic subject chips.
+- **Glance Modern Architecture**: Native theme-adaptive styling, deep link navigation, and persistent credential synchronization.
+
+### 5. Offline-First Architecture & Sync Engine
 - **Local Persistence**: Operations while offline are stored locally in `roost_*` caches and queued in `SyncQueueManager`.
 - **Automatic Background Sync**: Upon reconnection (`networkStatusService`), `SyncEngine` processes pending operations in exact order.
 - **Conflict Resolution**: Implements Last-Modified-Wins conflict resolution and maintains a 50-entry persistent log (`/sync-diagnostics`).
 
-### 2. Notification Center & Persistent Timer Notifications
-- **Notification Inbox (`/notifications`)**: Central inbox for tasks, study goals, team events, and announcements with instant Realtime delivery when online and cached offline fallback.
-- **Persistent Study Timer Notifications**: Displays active timer status (`Running`, `Paused`, `On Break`) and elapsed time via Web Notifications API / ServiceWorker with native Mobile Provider compatibility (`ITimerNotificationProvider`).
-
-### 3. Team Collaboration & Presence
-- **Team Activity Feed (`/activity`)**: Realtime chronological activity feed with category filters (`All`, `Study`, `Tasks`, `Calendar`, `Resources`, `Team`, `System`) and search.
-- **Team Presence (`/team`)**: Live member presence indicator dots (Online in emerald, Studying in blue pulse, Offline in muted slate), current study timers, and focus subjects.
+### 6. Team Collaboration & Presence
+- **Team Activity Feed (`/activity`)**: Realtime chronological activity feed with category filters and search.
+- **Team Presence (`/team`)**: Live member presence indicators, current study timers, and active subjects.
 
 ---
 
@@ -117,8 +152,8 @@ src/
 
 ```bash
 # Clone the repository
-git clone https://github.com/Balrajukonne2629/konne-balraju.git
-cd "Hive Academic"
+git clone https://github.com/Balrajukonne2629/Roost.git
+cd Roost
 
 # Install dependencies
 npm install
@@ -136,23 +171,37 @@ VITE_SUPABASE_ANON_KEY=your-supabase-anon-key
 ### Running Locally
 
 ```bash
+# Web Dev Server
 npm run dev
+
+# Desktop App (Tauri Dev)
+npm run dev:desktop
 ```
 
-### Type Checking & Production Build
+### Testing & Building
 
 ```bash
-# Typecheck
+# Automated Test Suite (164+ tests)
+npm test
+
+# Type Checking
 npx tsc --noEmit
 
-# Production Build
+# Production Web Build
 npm run build
+
+# Android Sync & Build
+npm run build:capacitor
+npx cap sync android
+
+# Desktop Production Bundle (Windows NSIS / MSI)
+npm run build:desktop
 ```
 
 ---
 
 ## 🗺️ Future Roadmap
 
-1. **IndexedDB / SQLite Storage Adapter**: Replace LocalStorage for large file attachments in Vault Downloads.
-2. **Native Mobile Notifications**: Implement Capacitor / React Native `ITimerNotificationProvider` for iOS and Android lock-screen controls.
-3. **Manual Conflict Merge Dialog**: Provide interactive side-by-side diff resolution for simultaneous multi-field edits.
+1. **IndexedDB / SQLite Storage Adapter**: Replace LocalStorage for large file attachments in Knowledge Vault.
+2. **Desktop System Tray Integration**: Compact floating mini-timer and quick session toggle for Windows/macOS.
+3. **Manual Conflict Merge Dialog**: Interactive side-by-side diff resolution for simultaneous multi-field edits.

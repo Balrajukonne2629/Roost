@@ -2841,7 +2841,7 @@ dependencies = [
 
 [[package]]
 name = "roost-desktop"
-version = "4.2.0"
+version = "5.0.0"
 dependencies = [
  "serde",
  "serde_json",
