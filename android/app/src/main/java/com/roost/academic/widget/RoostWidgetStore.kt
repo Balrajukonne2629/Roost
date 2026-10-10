@@ -1,8 +1,15 @@
 package com.roost.academic.widget
 
+import android.app.AlarmManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
+import android.os.Build
 import androidx.glance.appwidget.updateAll
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -19,8 +26,59 @@ data class BreakdownItem(
     val percent: Int
 )
 
+enum class WidgetActionState {
+    IDLE,
+    STARTING,
+    STUDYING,
+    PAUSED,
+    STOPPING
+}
+
+data class FocusWidgetSnapshot(
+    val isAuthenticated: Boolean,
+    val status: String,
+    val subject: String,
+    val sessionStartIso: String?,
+    val breakStartIso: String?,
+    val accumulatedBreakSec: Long,
+    val elapsedFocusSec: Long,
+    val todayFocusSec: Long,
+    val suggestedSubjects: List<String>,
+    val inFlightSubject: String? = null,
+    val actionState: WidgetActionState? = null
+) {
+    val isStopping: Boolean get() = actionState == WidgetActionState.STOPPING
+    val isStarting: Boolean get() = actionState == WidgetActionState.STARTING
+    val isRunning: Boolean get() = (status == "studying" || status == "coding" || status == "reading" || inFlightSubject != null || isStarting) && !isStopping
+    val isPaused: Boolean get() = (status == "paused" || status == "break") && !isStopping
+    val isActive: Boolean get() = (isRunning || isPaused) && !isStopping
+    val displaySubject: String get() = inFlightSubject ?: if (subject.isNotBlank() && subject != "—") subject else "Study Session"
+}
+
 object RoostWidgetStore {
     private const val PREFS_NAME = "roost_widget_preferences"
+
+    // Centralized Action State Lock
+    private val currentActionLock = java.util.concurrent.atomic.AtomicReference<WidgetActionState?>(null)
+
+    fun tryAcquireActionLock(state: WidgetActionState): Boolean {
+        return currentActionLock.compareAndSet(null, state)
+    }
+
+    fun releaseActionLock(state: WidgetActionState) {
+        currentActionLock.compareAndSet(state, null)
+    }
+
+    fun getCurrentActionState(): WidgetActionState? = currentActionLock.get()
+
+    // In-Flight Interaction State
+    private val inFlightStartingSubject = java.util.concurrent.atomic.AtomicReference<String?>(null)
+
+    fun setInFlightStartingSubject(subject: String?) {
+        inFlightStartingSubject.set(subject)
+    }
+
+    fun getInFlightStartingSubject(): String? = inFlightStartingSubject.get()
 
     // Auth Keys
     private const val KEY_USER_ID = "user_id"
@@ -145,6 +203,63 @@ object RoostWidgetStore {
         }
     }
 
+    // --- Consolidated Fast Snapshot Reader (Zero Redundant Disk Reads) ---
+    fun getFocusWidgetSnapshot(context: Context): FocusWidgetSnapshot {
+        val prefs = getPrefs(context)
+        val userId = prefs.getString(KEY_USER_ID, null)
+        val isAuth = !userId.isNullOrBlank()
+        val status = prefs.getString(KEY_SESSION_STATUS, "offline") ?: "offline"
+        val subject = prefs.getString(KEY_SESSION_SUBJECT, "") ?: ""
+        val sessionStartIso = prefs.getString(KEY_SESSION_START, null)
+        val breakStartIso = prefs.getString(KEY_BREAK_START, null)
+        val accumulatedBreakSec = prefs.getLong(KEY_ACCUMULATED_BREAK_SEC, 0L)
+        val todayFocusSec = prefs.getLong(KEY_TODAY_FOCUS_SECONDS, 0L)
+        val suggestedJson = prefs.getString(KEY_SUGGESTED_SUBJECTS, null)
+        val inFlight = inFlightStartingSubject.get()
+
+        val suggestedSubjects = if (!suggestedJson.isNullOrBlank()) {
+            try {
+                val arr = JSONArray(suggestedJson)
+                val list = ArrayList<String>(arr.length())
+                for (i in 0 until arr.length()) list.add(arr.getString(i))
+                if (list.isNotEmpty()) list else getDefaultSubjects()
+            } catch (e: Exception) {
+                getDefaultSubjects()
+            }
+        } else {
+            getDefaultSubjects()
+        }
+
+        val elapsedFocusSec = if (!sessionStartIso.isNullOrBlank()) {
+            val startMs = parseIsoToMillis(sessionStartIso)
+            if (startMs > 0L) {
+                val accumulatedBreakMs = accumulatedBreakSec * 1000L
+                val nowMs = System.currentTimeMillis()
+                val isPaused = status == "paused" || status == "break"
+                val effectiveBreakTime = if (isPaused && !breakStartIso.isNullOrBlank()) {
+                    val bMs = parseIsoToMillis(breakStartIso)
+                    if (bMs > 0L) bMs else nowMs
+                } else nowMs
+                val net = (effectiveBreakTime - startMs) - accumulatedBreakMs
+                maxOf(0L, net / 1000L)
+            } else 0L
+        } else 0L
+
+        return FocusWidgetSnapshot(
+            isAuthenticated = isAuth,
+            status = status,
+            subject = subject,
+            sessionStartIso = sessionStartIso,
+            breakStartIso = breakStartIso,
+            accumulatedBreakSec = accumulatedBreakSec,
+            elapsedFocusSec = elapsedFocusSec,
+            todayFocusSec = todayFocusSec,
+            suggestedSubjects = suggestedSubjects,
+            inFlightSubject = inFlight,
+            actionState = currentActionLock.get()
+        )
+    }
+
     // --- Timestamp-Based Elapsed Time Calculation ---
     fun getElapsedFocusSeconds(context: Context): Long {
         val sessionStartIso = getSessionStartIso(context) ?: return 0L
@@ -181,7 +296,7 @@ object RoostWidgetStore {
         val h = totalSec / 3600
         val m = (totalSec % 3600) / 60
         return if (h > 0) {
-            if (m > 0) "${h}h ${m}m" else "${h}h"
+            "${h}h ${m}m"
         } else {
             "${m}m"
         }
@@ -255,27 +370,143 @@ object RoostWidgetStore {
         refreshAllWidgets(context)
     }
 
+    private val isStartingSession = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val isStoppingSession = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    fun isStartingSession(): Boolean = isStartingSession.get()
+    fun isStoppingSession(): Boolean = isStoppingSession.get()
+
     private fun getDefaultSubjects(): List<String> = listOf("DSA", "Math", "OS", "General")
 
-    // --- Direct Widget Study Actions ---
-    fun startSessionDirect(context: Context, subjectName: String) {
-        val cleanSubject = subjectName.trim()
-        if (cleanSubject.isEmpty() || cleanSubject == "—" || cleanSubject.equals("Study Session", ignoreCase = true)) {
+    private const val TIMER_REQUEST_CODE = 42001
+    private const val ACTION_MINUTE_TICK = "com.roost.academic.widget.ACTION_MINUTE_TICK"
+
+    private var timerUpdateJob: kotlinx.coroutines.Job? = null
+    private val timerScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default)
+
+    @Synchronized
+    fun scheduleNextMinuteUpdate(context: Context, forceRestart: Boolean = false) {
+        if (!isSessionRunning(context)) {
+            cancelTimerUpdate(context)
             return
         }
-        saveSessionState(
-            context = context,
-            status = "studying",
-            subject = cleanSubject,
-            sessionStart = nowIso(),
-            breakStart = null,
-            accumulatedBreakSec = 0L
+
+        timerUpdateJob?.cancel()
+        timerUpdateJob = null
+
+        val elapsedSec = getElapsedFocusSeconds(context)
+        val remainingSecUntilNextMinute = maxOf(1L, 60L - (elapsedSec % 60L))
+        val triggerAtMillis = System.currentTimeMillis() + (remainingSecUntilNextMinute * 1000L)
+
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val intent = Intent(context, RoostWidgetTimerReceiver::class.java).apply {
+            action = ACTION_MINUTE_TICK
+        }
+        val pendingIntent = PendingIntent.getBroadcast(
+            context,
+            TIMER_REQUEST_CODE,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        refreshAllWidgets(context)
+
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                if (alarmManager.canScheduleExactAlarms()) {
+                    alarmManager.setExactAndAllowWhileIdle(
+                        AlarmManager.RTC_WAKEUP,
+                        triggerAtMillis,
+                        pendingIntent
+                    )
+                } else {
+                    alarmManager.setAndAllowWhileIdle(
+                        AlarmManager.RTC_WAKEUP,
+                        triggerAtMillis,
+                        pendingIntent
+                    )
+                }
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                alarmManager.setExactAndAllowWhileIdle(
+                    AlarmManager.RTC_WAKEUP,
+                    triggerAtMillis,
+                    pendingIntent
+                )
+            } else {
+                alarmManager.setExact(
+                    AlarmManager.RTC_WAKEUP,
+                    triggerAtMillis,
+                    pendingIntent
+                )
+            }
+        } catch (e: SecurityException) {
+            try {
+                alarmManager.setAndAllowWhileIdle(
+                    AlarmManager.RTC_WAKEUP,
+                    triggerAtMillis,
+                    pendingIntent
+                )
+            } catch (e2: Exception) {}
+        } catch (e: Exception) {}
+    }
+
+    @Synchronized
+    fun cancelTimerUpdate(context: Context? = null) {
+        timerUpdateJob?.cancel()
+        timerUpdateJob = null
+
+        if (context != null) {
+            try {
+                val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+                val intent = Intent(context, RoostWidgetTimerReceiver::class.java).apply {
+                    action = ACTION_MINUTE_TICK
+                }
+                val pendingIntent = PendingIntent.getBroadcast(
+                    context,
+                    TIMER_REQUEST_CODE,
+                    intent,
+                    PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+                )
+                if (pendingIntent != null && alarmManager != null) {
+                    alarmManager.cancel(pendingIntent)
+                    pendingIntent.cancel()
+                }
+            } catch (e: Exception) {}
+        }
+    }
+
+    // --- Direct Widget Study Actions ---
+    fun startSessionDirect(context: Context, subjectName: String): Boolean {
+        if (isSessionActive(context)) return false
+        val cleanSubject = subjectName.trim()
+        if (cleanSubject.isEmpty() || cleanSubject == "—" || cleanSubject.equals("Study Session", ignoreCase = true)) {
+            return false
+        }
+
+        if (!isStartingSession.compareAndSet(false, true)) {
+            return false
+        }
+
+        try {
+            if (isSessionActive(context)) return false
+
+            saveSessionState(
+                context = context,
+                status = "studying",
+                subject = cleanSubject,
+                sessionStart = nowIso(),
+                breakStart = null,
+                accumulatedBreakSec = 0L
+            )
+            scheduleNextMinuteUpdate(context)
+            refreshSecondaryWidgets(context)
+            return true
+        } finally {
+            isStartingSession.set(false)
+        }
     }
 
     fun pauseSessionDirect(context: Context) {
         if (!isSessionRunning(context)) return
+        cancelTimerUpdate(context)
         val breakTime = nowIso()
         val subject = getSubject(context)
         val start = getSessionStartIso(context)
@@ -289,7 +520,7 @@ object RoostWidgetStore {
             breakStart = breakTime,
             accumulatedBreakSec = accum
         )
-        refreshAllWidgets(context)
+        refreshSecondaryWidgets(context)
     }
 
     fun resumeSessionDirect(context: Context) {
@@ -315,15 +546,26 @@ object RoostWidgetStore {
             breakStart = null,
             accumulatedBreakSec = newAccum
         )
-        refreshAllWidgets(context)
+        scheduleNextMinuteUpdate(context)
+        refreshSecondaryWidgets(context)
     }
 
     fun stopSessionDirect(context: Context) {
-        val finalFocusSec = getElapsedFocusSeconds(context)
-        val subject = getSubject(context)
-        val startIso = getSessionStartIso(context)
-        val breakIso = getBreakStartIso(context)
-        var totalBreakSec = getAccumulatedBreakSec(context)
+        if (!isSessionActive(context)) return
+        val startIso = getSessionStartIso(context) ?: return
+        if (startIso.isBlank()) return
+
+        if (!isStoppingSession.compareAndSet(false, true)) {
+            return
+        }
+
+        try {
+            if (!isSessionActive(context)) return
+
+            val finalFocusSec = getElapsedFocusSeconds(context)
+            val subject = getSubject(context)
+            val breakIso = getBreakStartIso(context)
+            var totalBreakSec = getAccumulatedBreakSec(context)
 
         if (!breakIso.isNullOrBlank()) {
             val breakMs = parseIsoToMillis(breakIso)
@@ -373,6 +615,9 @@ object RoostWidgetStore {
 
         saveAnalytics(context, newToday, jsonArr.toString(), getStreakDays(context))
 
+        // Cancel background timer updates
+        cancelTimerUpdate(context)
+
         // Reset session state to online
         saveSessionState(
             context = context,
@@ -383,17 +628,52 @@ object RoostWidgetStore {
             accumulatedBreakSec = 0L
         )
 
-        refreshAllWidgets(context)
+        refreshSecondaryWidgets(context)
+        } finally {
+            isStoppingSession.set(false)
+        }
     }
 
-    fun refreshAllWidgets(context: Context) {
-        MainScope().launch {
+    fun refreshSecondaryWidgets(context: Context) {
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default).launch {
             try {
-                RoostFocusWidget().updateAll(context)
+                RoostCurrentSessionWidget().updateAll(context)
                 RoostBreakdownWidget().updateAll(context)
                 RoostTodayWidget().updateAll(context)
             } catch (e: Exception) {
                 // Ignore if widgets not placed
+            }
+        }
+    }
+
+    fun refreshAllWidgets(context: Context) {
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default).launch {
+            try {
+                RoostFocusWidget().updateAll(context)
+                RoostCurrentSessionWidget().updateAll(context)
+                RoostBreakdownWidget().updateAll(context)
+                RoostTodayWidget().updateAll(context)
+            } catch (e: Exception) {
+                // Ignore if widgets not placed
+            }
+        }
+    }
+}
+
+class RoostWidgetTimerReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent?) {
+        val pendingResult = goAsync()
+        CoroutineScope(Dispatchers.Default).launch {
+            try {
+                if (RoostWidgetStore.isSessionRunning(context)) {
+                    try {
+                        RoostFocusWidget().updateAll(context)
+                        RoostCurrentSessionWidget().updateAll(context)
+                    } catch (e: Exception) {}
+                    RoostWidgetStore.scheduleNextMinuteUpdate(context, forceRestart = true)
+                }
+            } finally {
+                pendingResult.finish()
             }
         }
     }

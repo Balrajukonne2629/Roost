@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { ResponsiveSheet } from "@/components/ui/responsive-sheet";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { cn } from "@/lib/utils";
 import {
@@ -482,7 +483,11 @@ function EventEditor({ event, defaultDate, onClose }: { event?: CalendarEvent; d
 
   // Recurrence configuration
   const initialPreset = event?.recurrence_rule
-    ? (event.recurrence_interval === 1 && (!event.recurrence_days || event.recurrence_days.length <= 1) && !event.recurrence_end_date && !event.recurrence_count
+    ? (event.recurrence_interval === 1 &&
+       (!event.recurrence_days || event.recurrence_days.length === 0 ||
+        (event.recurrence_days.length === 1 && event.recurrence_days[0] === INDEX_TO_WEEKDAY[new Date(event.starts_at).getDay()])) &&
+       !event.recurrence_end_date &&
+       !event.recurrence_count
         ? event.recurrence_rule
         : "custom")
     : "none";
@@ -591,24 +596,34 @@ function EventEditor({ event, defaultDate, onClose }: { event?: CalendarEvent; d
   const startWeekdayName = new Date(startsAt || Date.now()).toLocaleDateString(undefined, { weekday: "long" });
 
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-lg w-[calc(100vw-1.5rem)] max-h-[90vh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle className="text-[14px]">{event ? "Edit event" : "New event"}</DialogTitle>
-        </DialogHeader>
-        <div className="space-y-3">
-          <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Event title" autoFocus />
-          <Textarea value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Description (optional)" rows={2} />
-          <div className="grid grid-cols-2 gap-2">
-            <div>
-              <div className="text-[11px] text-muted-foreground mb-1">Type</div>
-              <Select value={eventType} onValueChange={(v) => { setEventType(v as EventType); if (!event) setColor(eventTypeMeta(v as EventType).color); }}>
-                <SelectTrigger className="h-8 text-[12.5px]"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {EVENT_TYPES.map((t) => <SelectItem key={t.id} value={t.id}>{t.label}</SelectItem>)}
-                </SelectContent>
-              </Select>
-            </div>
+    <ResponsiveSheet
+      open
+      onOpenChange={(o) => !o && onClose()}
+      title={event ? "Edit event" : "New event"}
+      footer={
+        <div className="flex w-full gap-2 sm:justify-end">
+          <Button variant="outline" onClick={onClose} className="flex-1 sm:flex-initial">
+            Cancel
+          </Button>
+          <Button onClick={submit} disabled={busy} className="flex-1 sm:flex-initial">
+            {event ? "Save" : "Create"}
+          </Button>
+        </div>
+      }
+    >
+      <div className="space-y-3">
+        <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Event title" autoFocus />
+        <Textarea value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Description (optional)" rows={2} />
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div>
+            <div className="text-[11px] text-muted-foreground mb-1">Type</div>
+            <Select value={eventType} onValueChange={(v) => { setEventType(v as EventType); if (!event) setColor(eventTypeMeta(v as EventType).color); }}>
+              <SelectTrigger className="h-8 text-[12.5px]"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {EVENT_TYPES.map((t) => <SelectItem key={t.id} value={t.id}>{t.label}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
             <div>
               <div className="text-[11px] text-muted-foreground mb-1">Visibility</div>
               <Select value={visibility} onValueChange={(v) => setVisibility(v as EventVisibility)}>
@@ -791,13 +806,8 @@ function EventEditor({ event, defaultDate, onClose }: { event?: CalendarEvent; d
               <div className="text-[11px] text-muted-foreground mb-1">Reminder (min)</div>
               <Input type="number" min={0} value={reminder} onChange={(e) => setReminder(e.target.value)} placeholder="e.g. 15" className="h-8 text-[12.5px]" />
             </div>
-          </div>
         </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={onClose}>Cancel</Button>
-          <Button onClick={submit} disabled={busy}>{event ? "Save" : "Create"}</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+      </div>
+    </ResponsiveSheet>
   );
 }

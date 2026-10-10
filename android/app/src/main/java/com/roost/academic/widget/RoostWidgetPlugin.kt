@@ -73,6 +73,12 @@ class RoostWidgetPlugin : Plugin() {
             }
         }
 
+        if (status == "studying" || status == "coding" || status == "reading") {
+            RoostWidgetStore.scheduleNextMinuteUpdate(context)
+        } else {
+            RoostWidgetStore.cancelTimerUpdate(context)
+        }
+
         RoostWidgetStore.refreshAllWidgets(context)
 
         val res = JSObject().apply { put("success", true) }

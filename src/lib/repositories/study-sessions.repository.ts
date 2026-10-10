@@ -132,10 +132,39 @@ export class StudySessionsRepository {
     return (data ?? []) as unknown as StudySessionRow[];
   }
 
+  private inFlightCreates: Map<string, Promise<StudySessionRow>> = new Map();
+  private recentCreates: Map<string, { row: StudySessionRow; timestamp: number }> = new Map();
+
   async create(data: StudySessionInsert): Promise<StudySessionRow> {
-    const res = await this.adapter.create(data as StudySessionRow);
-    this.notify();
-    return res;
+    const dedupeKey = `${data.user_id}_${data.started_at}`;
+    
+    // 1. Check if recently created in the last 20 seconds
+    const recent = this.recentCreates.get(dedupeKey);
+    if (recent && Date.now() - recent.timestamp < 20000) {
+      console.warn("[StudySessionsRepository] Deduplicating rapid repeat create call for session:", dedupeKey);
+      return recent.row;
+    }
+
+    // 2. Check if already in-flight
+    const existingInFlight = this.inFlightCreates.get(dedupeKey);
+    if (existingInFlight) {
+      console.warn("[StudySessionsRepository] Joining existing in-flight create operation for session:", dedupeKey);
+      return existingInFlight;
+    }
+
+    const promise = (async () => {
+      try {
+        const res = await this.adapter.create(data as StudySessionRow);
+        this.recentCreates.set(dedupeKey, { row: res, timestamp: Date.now() });
+        this.notify();
+        return res;
+      } finally {
+        this.inFlightCreates.delete(dedupeKey);
+      }
+    })();
+
+    this.inFlightCreates.set(dedupeKey, promise);
+    return promise;
   }
 
   async update(id: string, data: StudySessionUpdate): Promise<StudySessionRow> {

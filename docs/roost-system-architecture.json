@@ -1,0 +1,271 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Roost Academic - System & Infrastructure Architecture",
+    "quality_profile": "showcase",
+    "viewBox": [1200, 620],
+    "views": [
+      {
+        "id": "offline-first-path",
+        "label": "Offline-First Local Loop",
+        "focus": ["users", "web_client", "desktop_app", "mobile_app", "local_store", "analytics_nlp"],
+        "note": "UI components read and write directly to local offline cache adapters with zero cloud latency."
+      },
+      {
+        "id": "cloud-sync-path",
+        "label": "Cloud Sync & Realtime",
+        "focus": ["sync_engine", "cf_edge", "supabase_auth", "supabase_realtime", "supabase_db"],
+        "note": "Sync Queue Engine drains mutation queues to Supabase PostgreSQL and broadcasts team presence."
+      },
+      {
+        "id": "vault-storage-path",
+        "label": "Vault Storage & Files",
+        "focus": ["local_store", "sync_engine", "supabase_storage", "supabase_db"],
+        "note": "Academic notes, attachments, and resources synced between local storage and Supabase Vault."
+      }
+    ]
+  },
+  "components": [
+    {
+      "id": "users",
+      "type": "external",
+      "label": "Student Peers",
+      "sublabel": "2-5 Study Group",
+      "pos": [40, 280],
+      "size": [120, 60]
+    },
+    {
+      "id": "desktop_app",
+      "type": "frontend",
+      "label": "Tauri Desktop",
+      "sublabel": "Rust + WebView2",
+      "tag": "Windows Native",
+      "pos": [230, 140],
+      "size": [140, 60]
+    },
+    {
+      "id": "web_client",
+      "type": "frontend",
+      "label": "Web Client",
+      "sublabel": "React 19 + TanStack",
+      "tag": "Vite SPA",
+      "pos": [230, 280],
+      "size": [140, 60]
+    },
+    {
+      "id": "mobile_app",
+      "type": "frontend",
+      "label": "Mobile App",
+      "sublabel": "Capacitor 7 + Glance",
+      "tag": "Android Widgets",
+      "pos": [230, 420],
+      "size": [140, 60]
+    },
+    {
+      "id": "local_store",
+      "type": "database",
+      "label": "Offline Storage",
+      "sublabel": "Cache Adapters",
+      "pos": [470, 140],
+      "size": [150, 60]
+    },
+    {
+      "id": "sync_engine",
+      "type": "backend",
+      "label": "Sync Queue Engine",
+      "sublabel": "Auto-reconnect & LMW",
+      "pos": [470, 280],
+      "size": [150, 60]
+    },
+    {
+      "id": "analytics_nlp",
+      "type": "backend",
+      "label": "Hive Intelligence",
+      "sublabel": "Local Analytics & NLP",
+      "tag": "Deterministic",
+      "pos": [470, 420],
+      "size": [150, 60]
+    },
+    {
+      "id": "cf_edge",
+      "type": "cloud",
+      "label": "Cloudflare Edge",
+      "sublabel": "Workers & Pages",
+      "pos": [720, 280],
+      "size": [150, 60]
+    },
+    {
+      "id": "supabase_auth",
+      "type": "security",
+      "label": "Supabase Auth",
+      "sublabel": "JWT & Session RLS",
+      "pos": [980, 100],
+      "size": [150, 60]
+    },
+    {
+      "id": "supabase_realtime",
+      "type": "messagebus",
+      "label": "Realtime Engine",
+      "sublabel": "Presence & Broadcast",
+      "pos": [980, 220],
+      "size": [150, 60]
+    },
+    {
+      "id": "supabase_db",
+      "type": "database",
+      "label": "PostgreSQL DB",
+      "sublabel": "Academic Schema + RLS",
+      "pos": [980, 340],
+      "size": [150, 60]
+    },
+    {
+      "id": "supabase_storage",
+      "type": "cloud",
+      "label": "Vault Storage",
+      "sublabel": "S3-compatible Blobs",
+      "pos": [980, 460],
+      "size": [150, 60]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "Client Application (Offline-First Workspace)",
+      "wraps": ["desktop_app", "web_client", "mobile_app", "local_store", "sync_engine", "analytics_nlp"]
+    },
+    {
+      "kind": "region",
+      "label": "Supabase Cloud Managed Services",
+      "wraps": ["supabase_auth", "supabase_realtime", "supabase_db", "supabase_storage"]
+    }
+  ],
+  "connections": [
+    {
+      "id": "users-to-desktop",
+      "from": "users",
+      "to": "desktop_app",
+      "fromSide": "right",
+      "toSide": "left"
+    },
+    {
+      "id": "users-to-web",
+      "from": "users",
+      "to": "web_client",
+      "variant": "emphasis",
+      "fromSide": "right",
+      "toSide": "left"
+    },
+    {
+      "id": "users-to-mobile",
+      "from": "users",
+      "to": "mobile_app",
+      "fromSide": "right",
+      "toSide": "left"
+    },
+    {
+      "id": "ui-to-localstore",
+      "from": "web_client",
+      "to": "local_store",
+      "label": "instant cache",
+      "fromSide": "top",
+      "toSide": "left"
+    },
+    {
+      "id": "ui-to-syncengine",
+      "from": "web_client",
+      "to": "sync_engine",
+      "label": "mutations",
+      "fromSide": "right",
+      "toSide": "left"
+    },
+    {
+      "id": "ui-to-analytics",
+      "from": "web_client",
+      "to": "analytics_nlp",
+      "label": "local query",
+      "fromSide": "bottom",
+      "toSide": "left"
+    },
+    {
+      "id": "localstore-to-syncengine",
+      "from": "local_store",
+      "to": "sync_engine",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "sync-to-edge",
+      "from": "sync_engine",
+      "to": "cf_edge",
+      "label": "HTTPS sync",
+      "variant": "emphasis",
+      "fromSide": "right",
+      "toSide": "left"
+    },
+    {
+      "id": "edge-to-auth",
+      "from": "cf_edge",
+      "to": "supabase_auth",
+      "label": "auth session",
+      "variant": "security",
+      "fromSide": "top",
+      "toSide": "left"
+    },
+    {
+      "id": "edge-to-realtime",
+      "from": "cf_edge",
+      "to": "supabase_realtime",
+      "label": "presence",
+      "fromSide": "right",
+      "toSide": "left",
+      "labelDy": 16
+    },
+    {
+      "id": "edge-to-db",
+      "from": "cf_edge",
+      "to": "supabase_db",
+      "label": "SQL data",
+      "fromSide": "right",
+      "toSide": "left"
+    },
+    {
+      "id": "edge-to-storage",
+      "from": "cf_edge",
+      "to": "supabase_storage",
+      "label": "vault files",
+      "variant": "dashed",
+      "fromSide": "bottom",
+      "toSide": "left"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Multi-Platform Clients",
+      "items": [
+        "React 19 + TanStack Query UI shell",
+        "Tauri v2 native desktop windowing",
+        "Capacitor 7 with Jetpack Compose Glance AppWidgets"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Offline-First Core",
+      "items": [
+        "Repository pattern abstracts storage layer",
+        "Deterministic local Hive Intelligence engine",
+        "Background Sync Queue with Last-Modified-Wins resolution"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "Supabase Cloud Backend",
+      "items": [
+        "PostgreSQL with strict Row-Level Security",
+        "Realtime Broadcast & Presence for study group sync",
+        "S3-compatible Vault bucket for study assets & notes"
+      ]
+    }
+  ]
+}

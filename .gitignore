@@ -32,6 +32,7 @@ android/keystore.properties
 
 # Environment & Local Secrets
 .env
+.env.capacitor
 .env.local
 .env.*.local
 *.local

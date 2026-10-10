@@ -10,6 +10,7 @@ import { Progress } from "@/components/ui/progress";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { toast } from "sonner";
 import {
   Dialog,
   DialogContent,
@@ -618,7 +619,7 @@ function useStudyGoals(userId: string | undefined) {
         .order("starts_at", { ascending: true });
 
       if (cancelled) return;
-      if (error) { setLoading(false); return; }
+      if (error) { console.error("study_goals fetch failed:", error); setLoading(false); return; }
 
       const dbGoals = (data ?? []).map(rowToGoal);
 
@@ -674,7 +675,10 @@ function useStudyGoals(userId: string | undefined) {
       })
       .select("id, goal_type, name, target_hours, activity_name, created_at")
       .single();
-    if (error || !data) return;
+    if (error || !data) {
+      console.error("createGoal failed:", error);
+      throw error || new Error("No data returned");
+    }
     setGoals((prev) => [...prev, rowToGoal(data)]);
   };
 
@@ -700,7 +704,10 @@ function useStudyGoals(userId: string | undefined) {
       })
       .select("id, goal_type, name, target_hours, activity_name, created_at")
       .single();
-    if (error || !data) return;
+    if (error || !data) {
+      console.error("replaceGoal failed:", error);
+      throw error || new Error("No data returned");
+    }
     setGoals((prev) => [...prev.filter((x) => x.id !== oldId), rowToGoal(data)]);
   };
 
@@ -769,14 +776,17 @@ function StudyGoalsCard({ analytics }: { analytics: StudyAnalytics }) {
       activityName: formType === "activity" ? formActivityName.trim() : undefined,
     };
 
-    if (editingGoal) {
-      // Archive old record and insert new one — preserves history.
-      await replaceGoal(editingGoal.id, goalData);
-    } else {
-      await createGoal(goalData);
+    try {
+      if (editingGoal) {
+        // Archive old record and insert new one — preserves history.
+        await replaceGoal(editingGoal.id, goalData);
+      } else {
+        await createGoal(goalData);
+      }
+      setDialogOpen(false);
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to save study goal");
     }
-
-    setDialogOpen(false);
   };
 
   const handleDelete = async (id: string) => {

@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { ResponsiveSheet } from "@/components/ui/responsive-sheet";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Progress } from "@/components/ui/progress";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -378,86 +379,91 @@ function TaskEditor({ scope, todo, onClose }: { scope: TodoScope; todo?: Todo; o
   };
 
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-lg w-[calc(100vw-1.5rem)] max-h-[90vh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle className="text-[14px]">{todo ? "Edit task" : "New task"}</DialogTitle>
-        </DialogHeader>
-        <div className="space-y-3">
-          <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Task title" autoFocus />
-          <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Notes (optional)" rows={3} />
-          <div className="grid grid-cols-2 gap-2">
-            <div>
-              <div className="text-[11px] text-muted-foreground mb-1">Scope</div>
-              <Select value={taskScope} onValueChange={(v) => setTaskScope(v as TodoScope)}>
-                <SelectTrigger className="h-8 text-[12.5px]"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="personal">Personal</SelectItem>
-                  <SelectItem value="group">Group</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div>
-              <div className="text-[11px] text-muted-foreground mb-1">Priority</div>
-              <Select value={priority} onValueChange={(v) => setPriority(v as TodoPriority)}>
-                <SelectTrigger className="h-8 text-[12.5px]"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="low">Low</SelectItem>
-                  <SelectItem value="medium">Medium</SelectItem>
-                  <SelectItem value="high">High</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div>
-              <div className="text-[11px] text-muted-foreground mb-1">Due date</div>
-              <Input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} className="h-8 text-[12.5px]" />
-            </div>
-            {todo && (
-              <div>
-                <div className="text-[11px] text-muted-foreground mb-1">Status</div>
-                <Select value={status} onValueChange={(v) => setStatus(v as TodoStatus)}>
-                  <SelectTrigger className="h-8 text-[12.5px]"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="todo">To do</SelectItem>
-                    <SelectItem value="in_progress">In progress</SelectItem>
-                    <SelectItem value="done">Done</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            )}
+    <ResponsiveSheet
+      open
+      onOpenChange={(o) => !o && onClose()}
+      title={todo ? "Edit task" : "New task"}
+      footer={
+        <div className="flex w-full gap-2 sm:justify-end">
+          <Button variant="outline" onClick={onClose} className="flex-1 sm:flex-initial">
+            Cancel
+          </Button>
+          <Button onClick={submit} disabled={busy} className="flex-1 sm:flex-initial">
+            {todo ? "Save" : "Create"}
+          </Button>
+        </div>
+      }
+    >
+      <div className="space-y-3">
+        <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Task title" autoFocus />
+        <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Notes (optional)" rows={3} />
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div>
+            <div className="text-[11px] text-muted-foreground mb-1">Scope</div>
+            <Select value={taskScope} onValueChange={(v) => setTaskScope(v as TodoScope)}>
+              <SelectTrigger className="h-8 text-[12.5px]"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="personal">Personal</SelectItem>
+                <SelectItem value="group">Group</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
-          {taskScope === "group" && (
+          <div>
+            <div className="text-[11px] text-muted-foreground mb-1">Priority</div>
+            <Select value={priority} onValueChange={(v) => setPriority(v as TodoPriority)}>
+              <SelectTrigger className="h-8 text-[12.5px]"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="low">Low</SelectItem>
+                <SelectItem value="medium">Medium</SelectItem>
+                <SelectItem value="high">High</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div>
+            <div className="text-[11px] text-muted-foreground mb-1">Due date</div>
+            <Input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} className="h-8 text-[12.5px]" />
+          </div>
+          {todo && (
             <div>
-              <div className="text-[11px] text-muted-foreground mb-1">Assign members</div>
-              <div className="flex flex-wrap gap-1.5">
-                {members.map((m) => (
-                  <button
-                    key={m.user_id}
-                    onClick={() => toggleAssignee(m.user_id)}
-                    className={cn(
-                      "flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11.5px]",
-                      assignees.includes(m.user_id) ? "border-primary bg-primary/10" : "hover:bg-accent"
-                    )}
-                    type="button"
-                  >
-                    <Avatar className="w-4 h-4">
-                      {m.avatar_url && <AvatarImage src={m.avatar_url} />}
-                      <AvatarFallback className="text-[9px]">{m.initials}</AvatarFallback>
-                    </Avatar>
-                    {m.name}
-                  </button>
-                ))}
-                {members.length === 0 && <span className="text-[11.5px] text-muted-foreground">No teammates yet.</span>}
-              </div>
+              <div className="text-[11px] text-muted-foreground mb-1">Status</div>
+              <Select value={status} onValueChange={(v) => setStatus(v as TodoStatus)}>
+                <SelectTrigger className="h-8 text-[12.5px]"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="todo">To do</SelectItem>
+                  <SelectItem value="in_progress">In progress</SelectItem>
+                  <SelectItem value="done">Done</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
           )}
         </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={onClose}>Cancel</Button>
-          <Button onClick={submit} disabled={busy}>{todo ? "Save" : "Create"}</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        {taskScope === "group" && (
+          <div>
+            <div className="text-[11px] text-muted-foreground mb-1">Assign members</div>
+            <div className="flex flex-wrap gap-1.5">
+              {members.map((m) => (
+                <button
+                  key={m.user_id}
+                  onClick={() => toggleAssignee(m.user_id)}
+                  className={cn(
+                    "flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11.5px]",
+                    assignees.includes(m.user_id) ? "border-primary bg-primary/10" : "hover:bg-accent"
+                  )}
+                  type="button"
+                >
+                  <Avatar className="w-4 h-4">
+                    {m.avatar_url && <AvatarImage src={m.avatar_url} />}
+                    <AvatarFallback className="text-[9px]">{m.initials}</AvatarFallback>
+                  </Avatar>
+                  {m.name}
+                </button>
+              ))}
+              {members.length === 0 && <span className="text-[11.5px] text-muted-foreground">No teammates yet.</span>}
+            </div>
+          </div>
+        )}
+      </div>
+    </ResponsiveSheet>
   );
 }
 

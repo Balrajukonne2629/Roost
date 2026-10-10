@@ -105,14 +105,7 @@ class RoostWidgetBridge {
         breakStart: breakStart || null,
         accumulatedBreakSec: accumulatedBreakSec || 0,
         activityId: activityId || null,
-        suggestedSubjects: suggestedSubjects || [
-          "DSA",
-          "Machine Learning",
-          "Operating Systems",
-          "DBMS",
-          "Python",
-          "Aptitude",
-        ],
+        ...(suggestedSubjects !== undefined ? { suggestedSubjects } : {}),
       });
     } catch (err) {
       console.warn("[RoostWidgetBridge] updateSessionState failed:", err);

@@ -17,6 +17,7 @@ import { notificationService } from "@/lib/services/notification.service";
 import { Capacitor } from "@capacitor/core";
 import { App } from "@capacitor/app";
 import { platformNotificationScheduler } from "@/lib/services/platform-notification-scheduler";
+import { calcFocusSeconds, MAX_FOCUS_SECONDS } from "@/lib/session-lifecycle";
 
 const suggestions = ["DSA", "Machine Learning", "Operating Systems", "DBMS", "Python", "Aptitude", "GATE", "Research"];
 
@@ -70,9 +71,25 @@ export function StudyTimer() {
   const isStoppingRef = useRef<boolean>(false);
 
   useEffect(() => {
-    const i = setInterval(() => setTick((t) => t + 1), 500);
+    const i = setInterval(() => {
+      setTick((t) => t + 1);
+      // Foreground auto-finalization: fire when the canonical focus duration hits the 6-hour cap.
+      // stopTimer is guarded by isStoppingTimerRef — safe to call from here.
+      // Note: this is the foreground convenience trigger; the authoritative cap is in calcFocusSeconds.
+      if (session?.session_start && (status === "studying" || status === "coding" || status === "reading")) {
+        const sid = session.session_start;
+        const bstart = session?.break_start ? new Date(session.break_start).getTime() : 0;
+        const aBreak = typeof window !== "undefined" && me?.user_id
+          ? (parseInt(localStorage.getItem(`roost_break_sec_${me.user_id}`) || "0", 10) || 0)
+          : 0;
+        if (calcFocusSeconds(new Date(sid).getTime(), Date.now(), aBreak, bstart) >= MAX_FOCUS_SECONDS) {
+          void stopTimer();
+        }
+      }
+    }, 500);
     return () => clearInterval(i);
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session?.session_start, session?.break_start, me?.user_id, status, stopTimer]);
 
   // Restore stored checkpoint configuration for active user session
   useEffect(() => {
@@ -141,7 +158,7 @@ export function StudyTimer() {
   }, [isActive, isRunning, isPaused, isBreak, session?.session_start, session?.subject, subject]);
 
   const getAccumulatedBreakSeconds = (): number => {
-    if (typeof window !== "undefined" || !me?.user_id) return 0;
+    if (typeof window === "undefined" || !me?.user_id) return 0;
     try {
       const val = localStorage.getItem(`roost_break_sec_${me.user_id}`);
       return val ? parseInt(val, 10) || 0 : 0;
@@ -151,7 +168,7 @@ export function StudyTimer() {
   };
 
   const setAccumulatedBreakSeconds = (sec: number): void => {
-    if (typeof window !== "undefined" || !me?.user_id) return;
+    if (typeof window === "undefined" || !me?.user_id) return;
     try {
       localStorage.setItem(`roost_break_sec_${me.user_id}`, String(sec));
     } catch {}
@@ -161,8 +178,12 @@ export function StudyTimer() {
   const totalElapsedMs = session?.session_start ? Math.max(0, now - new Date(session.session_start).getTime()) : 0;
   const currentBreakMs = session?.break_start ? Math.max(0, now - new Date(session.break_start).getTime()) : 0;
   const accumulatedBreakMs = getAccumulatedBreakSeconds() * 1000;
-  const netFocusMs = Math.max(0, totalElapsedMs - accumulatedBreakMs - (isBreak || isPaused ? currentBreakMs : 0));
-  const netFocusSeconds = Math.floor(netFocusMs / 1000);
+  // Use canonical calcFocusSeconds (capped at 6h) for display — consistent with persistence layer
+  const sessionStartMs = session?.session_start ? new Date(session.session_start).getTime() : 0;
+  const activeBreakStartMs = session?.break_start ? new Date(session.break_start).getTime() : 0;
+  const accBreakSec = getAccumulatedBreakSeconds();
+  const netFocusSeconds = calcFocusSeconds(sessionStartMs, now, accBreakSec, activeBreakStartMs);
+  const netFocusMs = netFocusSeconds * 1000;
 
   // 1. Native Platform Alarm Scheduling on State Transitions (Start, Resume, Pause, Break, Checkpoint Change)
   useEffect(() => {
@@ -361,29 +382,13 @@ export function StudyTimer() {
 
   const pause = async () => {
     if (!isRunning) return; // Only transition if currently actively running/studying
-    setPauseCount((c) => {
-      const next = c + 1;
-      if (me?.user_id && session?.session_start) {
-        try {
-          localStorage.setItem(`roost_pause_count_${me.user_id}_${session.session_start}`, String(next));
-        } catch {}
-      }
-      return next;
-    });
+    setPauseCount((c) => c + 1);
     await pauseTimer();
   };
 
   const startBreak = async () => {
     if (!isRunning) return; // Only transition if currently actively running/studying
-    setPauseCount((c) => {
-      const next = c + 1;
-      if (me?.user_id && session?.session_start) {
-        try {
-          localStorage.setItem(`roost_pause_count_${me.user_id}_${session.session_start}`, String(next));
-        } catch {}
-      }
-      return next;
-    });
+    setPauseCount((c) => c + 1);
     await updateMine({
       status: "break",
       break_start: new Date().toISOString(),
@@ -391,15 +396,11 @@ export function StudyTimer() {
   };
 
   const resume = async () => {
-    if (session?.break_start) {
-      const elapsedBreakSec = Math.floor((Date.now() - new Date(session.break_start).getTime()) / 1000);
-      setAccumulatedBreakSeconds(getAccumulatedBreakSeconds() + Math.max(0, elapsedBreakSec));
-    }
     await resumeTimer();
   };
 
   const stop = async () => {
-    if (isStoppingRef.current) return;
+    if (isStoppingRef.current || isStopping) return;
     isStoppingRef.current = true;
     setIsStopping(true);
 

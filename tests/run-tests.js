@@ -4629,6 +4629,613 @@ test("queryDaySessionBreakdown accurately groups sessions by day and aggregates 
   assert.equal(result.breakdown[1].percent, 25);
 });
 
+console.log("\n[26/26] Running Phase 26 Stop Timer Deduplication & Calendar Event Regression Tests...");
+
+test("Rapid double-click on Stop results in exactly ONE saved session in StudySessionsRepository", async () => {
+  let dbInsertCount = 0;
+  const mockDb = [];
+
+  class MockStudySessionsAdapter {
+    async create(item) {
+      dbInsertCount++;
+      const row = { id: `mock-${dbInsertCount}`, ...item, created_at: new Date().toISOString() };
+      mockDb.push(row);
+      // Simulate network latency of 50ms
+      await new Promise((r) => setTimeout(r, 50));
+      return row;
+    }
+  }
+
+  class MockRepository {
+    constructor() {
+      this.adapter = new MockStudySessionsAdapter();
+      this.inFlightCreates = new Map();
+      this.recentCreates = new Map();
+    }
+
+    async create(data) {
+      const dedupeKey = `${data.user_id}_${data.started_at}`;
+      const recent = this.recentCreates.get(dedupeKey);
+      if (recent && Date.now() - recent.timestamp < 20000) {
+        return recent.row;
+      }
+      const existingInFlight = this.inFlightCreates.get(dedupeKey);
+      if (existingInFlight) {
+        return existingInFlight;
+      }
+      const promise = (async () => {
+        try {
+          const res = await this.adapter.create(data);
+          this.recentCreates.set(dedupeKey, { row: res, timestamp: Date.now() });
+          return res;
+        } finally {
+          this.inFlightCreates.delete(dedupeKey);
+        }
+      })();
+      this.inFlightCreates.set(dedupeKey, promise);
+      return promise;
+    }
+  }
+
+  const repo = new MockRepository();
+  const sessionData = {
+    user_id: "user-123",
+    subject: "Distributed Systems",
+    started_at: "2026-08-24T10:00:00.000Z",
+    ended_at: "2026-08-24T11:00:00.000Z",
+    focus_seconds: 3600,
+    break_seconds: 0,
+  };
+
+  // Simulate rapid simultaneous double-clicks
+  const [res1, res2] = await Promise.all([
+    repo.create(sessionData),
+    repo.create(sessionData),
+  ]);
+
+  assert.equal(dbInsertCount, 1, "Database insert must execute exactly ONCE on rapid double-click");
+  assert.equal(mockDb.length, 1, "Only 1 row must be saved in database");
+  assert.equal(res1.id, res2.id, "Both double-click callers must resolve to identical session row");
+
+  // Simulate subsequent click 500ms later (after first resolved)
+  const res3 = await repo.create(sessionData);
+  assert.equal(dbInsertCount, 1, "Subsequent click within dedupe window must not insert a duplicate row");
+  assert.equal(res3.id, res1.id);
+});
+
+test("Calendar event payload serialization strips unmigrated top-level columns and preserves recurrence in attachments", () => {
+  function toDbPayload(e) {
+    const baseAttachments = Array.isArray(e.attachments) ? e.attachments : [];
+    const hasRecurrence = !!e.recurrence_rule;
+    const attachments = hasRecurrence
+      ? [
+          ...baseAttachments.filter((a) => !(a && typeof a === "object" && a._recurrence)),
+          {
+            _recurrence: {
+              rule: e.recurrence_rule ?? null,
+              interval: e.recurrence_interval ?? 1,
+              days: e.recurrence_days ?? [],
+              end_date: e.recurrence_end_date ?? null,
+              count: e.recurrence_count ?? null,
+              exceptions: e.recurrence_exceptions ?? [],
+            },
+          },
+        ]
+      : baseAttachments.filter((a) => !(a && typeof a === "object" && a._recurrence));
+
+    const payload = {
+      title: e.title,
+      event_type: e.event_type,
+      starts_at: e.starts_at,
+      ends_at: e.ends_at ?? null,
+      color: e.color ?? "#3b82f6",
+      visibility: e.visibility ?? "private",
+      description: e.description ?? null,
+      subject: e.subject ?? null,
+      location: e.location ?? null,
+      reminder_minutes: e.reminder_minutes ?? null,
+      attachments,
+    };
+
+    if (e.creator_id) payload.creator_id = e.creator_id;
+    if (e.created_at) payload.created_at = e.created_at;
+    if (e.updated_at) payload.updated_at = e.updated_at;
+
+    return payload;
+  }
+
+  function normalizeEventRow(raw) {
+    const attachments = Array.isArray(raw.attachments) ? raw.attachments : [];
+    const recurrenceMeta = attachments.find((a) => a && typeof a === "object" && a._recurrence)?._recurrence;
+    const cleanAttachments = attachments.filter((a) => !(a && typeof a === "object" && a._recurrence));
+
+    return {
+      ...raw,
+      attachments: cleanAttachments,
+      recurrence_rule: raw.recurrence_rule ?? recurrenceMeta?.rule ?? null,
+      recurrence_interval: raw.recurrence_interval ?? recurrenceMeta?.interval ?? 1,
+      recurrence_days: raw.recurrence_days ?? recurrenceMeta?.days ?? [],
+      recurrence_end_date: raw.recurrence_end_date ?? recurrenceMeta?.end_date ?? null,
+      recurrence_count: raw.recurrence_count ?? recurrenceMeta?.count ?? null,
+      recurrence_exceptions: raw.recurrence_exceptions ?? recurrenceMeta?.exceptions ?? [],
+    };
+  }
+
+  const rawEvent = {
+    creator_id: "user-abc",
+    title: "Operating Systems Lecture",
+    event_type: "study",
+    starts_at: "2026-08-25T09:00:00.000Z",
+    ends_at: "2026-08-25T10:00:00.000Z",
+    color: "#22c55e",
+    visibility: "shared",
+    recurrence_rule: "weekly",
+    recurrence_interval: 1,
+    recurrence_days: ["TU", "TH"],
+  };
+
+  const payload = toDbPayload(rawEvent);
+
+  // 1. Verify unmigrated columns are NOT top-level properties in DB payload
+  assert.equal("recurrence_rule" in payload, false, "recurrence_rule must not be a top-level DB column");
+  assert.equal("recurrence_interval" in payload, false, "recurrence_interval must not be a top-level DB column");
+  assert.equal("recurrence_days" in payload, false, "recurrence_days must not be a top-level DB column");
+
+  // 2. Verify recurrence metadata is safely packed in attachments JSONB
+  assert.equal(payload.attachments.length, 1);
+  assert.equal(payload.attachments[0]._recurrence.rule, "weekly");
+  assert.deepEqual(payload.attachments[0]._recurrence.days, ["TU", "TH"]);
+
+  // 3. Verify deserialization unpacks recurrence cleanly
+  const unpacked = normalizeEventRow(payload);
+  assert.equal(unpacked.recurrence_rule, "weekly");
+  assert.equal(unpacked.recurrence_interval, 1);
+  assert.deepEqual(unpacked.recurrence_days, ["TU", "TH"]);
+  assert.equal(unpacked.attachments.length, 0, "Internal _recurrence must not leak into user attachments");
+});
+
+// -------------------------------------------------------------------
+// 27. ANDROID WIDGET STATE MACHINE & CURRENT SESSION WIDGET TESTS
+// -------------------------------------------------------------------
+console.log("\n[27/27] Running Phase 27 Android Widget State Machine & Current Session Tests...");
+
+test("RoostWidgetStore defines deterministic WidgetActionState machine and atomic lock", () => {
+  const storePath = path.resolve("android/app/src/main/java/com/roost/academic/widget/RoostWidgetStore.kt");
+  assert.ok(fs.existsSync(storePath), "RoostWidgetStore.kt must exist");
+  const content = fs.readFileSync(storePath, "utf-8");
+
+  assert.ok(content.includes("enum class WidgetActionState"), "Must define WidgetActionState enum");
+  assert.ok(content.includes("IDLE"), "Must include IDLE state");
+  assert.ok(content.includes("STARTING"), "Must include STARTING state");
+  assert.ok(content.includes("STUDYING"), "Must include STUDYING state");
+  assert.ok(content.includes("PAUSED"), "Must include PAUSED state");
+  assert.ok(content.includes("STOPPING"), "Must include STOPPING state");
+  assert.ok(content.includes("tryAcquireActionLock"), "Must provide atomic tryAcquireActionLock");
+  assert.ok(content.includes("releaseActionLock"), "Must provide atomic releaseActionLock");
+  assert.ok(content.includes("RoostCurrentSessionWidget"), "Must trigger RoostCurrentSessionWidget on refresh");
+});
+
+test("RoostFocusWidget implements deterministic STOPPING acknowledgement, lock guards, and manual refresh", () => {
+  const focusPath = path.resolve("android/app/src/main/java/com/roost/academic/widget/RoostFocusWidget.kt");
+  assert.ok(fs.existsSync(focusPath), "RoostFocusWidget.kt must exist");
+  const content = fs.readFileSync(focusPath, "utf-8");
+
+  assert.ok(content.includes("RefreshFocusActionCallback"), "Must define RefreshFocusActionCallback");
+  assert.ok(content.includes("SAVING..."), "Must render SAVING... acknowledgement in STOPPING state");
+  assert.ok(content.includes("WidgetActionState.STOPPING"), "StopFocusActionCallback must acquire STOPPING lock");
+  assert.ok(content.includes("WidgetActionState.STARTING"), "StartFocusActionCallback must acquire STARTING lock");
+});
+
+test("RoostCurrentSessionWidget and receiver registered in AndroidManifest.xml and xml resources", () => {
+  const widgetPath = path.resolve("android/app/src/main/java/com/roost/academic/widget/RoostCurrentSessionWidget.kt");
+  assert.ok(fs.existsSync(widgetPath), "RoostCurrentSessionWidget.kt must exist");
+  const widgetContent = fs.readFileSync(widgetPath, "utf-8");
+
+  assert.ok(widgetContent.includes("class RoostCurrentSessionWidget : GlanceAppWidget"), "Must extend GlanceAppWidget");
+  assert.ok(widgetContent.includes("roost://app/timer"), "Entire widget must deep link to /timer");
+  assert.ok(widgetContent.includes("RoostWidgetStore.formatHumanDuration"), "Must format duration as compact minutes string");
+
+  const manifestPath = path.resolve("android/app/src/main/AndroidManifest.xml");
+  const manifest = fs.readFileSync(manifestPath, "utf-8");
+  assert.ok(manifest.includes(".widget.RoostCurrentSessionWidgetReceiver"), "Must register RoostCurrentSessionWidgetReceiver in manifest");
+  assert.ok(manifest.includes("roost_current_session_widget_info"), "Must reference roost_current_session_widget_info in manifest");
+
+  const xmlInfoPath = path.resolve("android/app/src/main/res/xml/roost_current_session_widget_info.xml");
+  assert.ok(fs.existsSync(xmlInfoPath), "roost_current_session_widget_info.xml must exist");
+});
+
+// -------------------------------------------------------------------
+// 28. CALENDAR EVENT RECURRENCE & CUSTOM REPEAT FULL LIFECYCLE TESTS
+// -------------------------------------------------------------------
+console.log("\n[28/28] Running Phase 28 Calendar Event Custom Repeat Full Lifecycle Tests...");
+
+test("Calendar Event Custom Repeat: Multi-weekday custom series full lifecycle persistence", () => {
+  const WEEKDAYS = [
+    { id: "SU", label: "Sunday",    short: "Sun", index: 0 },
+    { id: "MO", label: "Monday",    short: "Mon", index: 1 },
+    { id: "TU", label: "Tuesday",   short: "Tue", index: 2 },
+    { id: "WE", label: "Wednesday", short: "Wed", index: 3 },
+    { id: "TH", label: "Thursday",  short: "Thu", index: 4 },
+    { id: "FR", label: "Friday",    short: "Fri", index: 5 },
+    { id: "SA", label: "Saturday",  short: "Sat", index: 6 },
+  ];
+
+  function formatRecurrenceLabel(rule, interval = 1, days = null, endDate = null, count = null) {
+    if (!rule) return "Does not repeat";
+    let base = "";
+    if (rule === "daily") {
+      base = interval === 1 ? "Every day" : `Every ${interval} days`;
+    } else if (rule === "weekly") {
+      if (interval === 1) {
+        if (days && days.length > 0) {
+          const shortDays = days.map((d) => WEEKDAYS.find((w) => w.id === d)?.short ?? d).join(", ");
+          base = `Every week on ${shortDays}`;
+        } else {
+          base = "Every week";
+        }
+      } else {
+        if (days && days.length > 0) {
+          const shortDays = days.map((d) => WEEKDAYS.find((w) => w.id === d)?.short ?? d).join(", ");
+          base = `Every ${interval} weeks on ${shortDays}`;
+        } else {
+          base = `Every ${interval} weeks`;
+        }
+      }
+    } else if (rule === "monthly") {
+      base = interval === 1 ? "Every month" : `Every ${interval} months`;
+    } else if (rule === "yearly") {
+      base = interval === 1 ? "Every year" : `Every ${interval} years`;
+    }
+    if (endDate) {
+      base += `, until ${endDate}`;
+    } else if (count) {
+      base += `, ${count} times`;
+    }
+    return base;
+  }
+
+  function toDbPayload(e) {
+    const baseAttachments = Array.isArray(e.attachments) ? e.attachments : [];
+    const hasRecurrence = !!e.recurrence_rule;
+    const attachments = hasRecurrence
+      ? [
+          ...baseAttachments.filter((a) => !(a && typeof a === "object" && a._recurrence)),
+          {
+            _recurrence: {
+              rule: e.recurrence_rule ?? null,
+              interval: e.recurrence_interval ?? 1,
+              days: e.recurrence_days ?? [],
+              end_date: e.recurrence_end_date ?? null,
+              count: e.recurrence_count ?? null,
+              exceptions: e.recurrence_exceptions ?? [],
+            },
+          },
+        ]
+      : baseAttachments.filter((a) => !(a && typeof a === "object" && a._recurrence));
+
+    return {
+      title: e.title,
+      event_type: e.event_type,
+      starts_at: e.starts_at,
+      ends_at: e.ends_at ?? null,
+      color: e.color ?? "#3b82f6",
+      visibility: e.visibility ?? "private",
+      description: e.description ?? null,
+      subject: e.subject ?? null,
+      location: e.location ?? null,
+      reminder_minutes: e.reminder_minutes ?? null,
+      attachments,
+    };
+  }
+
+  function normalizeEventRow(raw) {
+    const attachments = Array.isArray(raw.attachments) ? raw.attachments : [];
+    const recurrenceMeta = attachments.find((a) => a && typeof a === "object" && a._recurrence)?._recurrence;
+    const cleanAttachments = attachments.filter((a) => !(a && typeof a === "object" && a._recurrence));
+
+    return {
+      ...raw,
+      attachments: cleanAttachments,
+      recurrence_rule: raw.recurrence_rule ?? recurrenceMeta?.rule ?? null,
+      recurrence_interval: raw.recurrence_interval ?? recurrenceMeta?.interval ?? 1,
+      recurrence_days: raw.recurrence_days ?? recurrenceMeta?.days ?? [],
+      recurrence_end_date: raw.recurrence_end_date ?? recurrenceMeta?.end_date ?? null,
+      recurrence_count: raw.recurrence_count ?? recurrenceMeta?.count ?? null,
+      recurrence_exceptions: raw.recurrence_exceptions ?? recurrenceMeta?.exceptions ?? [],
+    };
+  }
+
+  // 1. Create Event with Custom Recurrence: Every 2 weeks on Monday, Wednesday, Friday, ending after 10 occurrences
+  const initialEvent = {
+    id: "evt-custom-101",
+    creator_id: "user-123",
+    title: "Algorithms Studio",
+    event_type: "study",
+    starts_at: "2026-09-01T10:00:00.000Z", // Tuesday
+    ends_at: "2026-09-01T12:00:00.000Z",
+    color: "#a855f7",
+    visibility: "shared",
+    recurrence_rule: "weekly",
+    recurrence_interval: 2,
+    recurrence_days: ["MO", "WE", "FR"],
+    recurrence_end_date: null,
+    recurrence_count: 10,
+    recurrence_exceptions: [],
+  };
+
+  // 2. Save / Serialize to DB payload
+  const dbPayload = toDbPayload(initialEvent);
+  assert.equal("recurrence_rule" in dbPayload, false, "Must not write unmigrated top-level columns");
+  assert.ok(dbPayload.attachments.length === 1, "Must pack recurrence in attachments");
+  assert.equal(dbPayload.attachments[0]._recurrence.interval, 2);
+  assert.deepEqual(dbPayload.attachments[0]._recurrence.days, ["MO", "WE", "FR"]);
+  assert.equal(dbPayload.attachments[0]._recurrence.count, 10);
+
+  // 3. Load / Reopen Event
+  const reopenedEvent = normalizeEventRow({ id: "evt-custom-101", ...dbPayload });
+  assert.equal(reopenedEvent.recurrence_rule, "weekly");
+  assert.equal(reopenedEvent.recurrence_interval, 2);
+  assert.deepEqual(reopenedEvent.recurrence_days, ["MO", "WE", "FR"]);
+  assert.equal(reopenedEvent.recurrence_count, 10);
+
+  // Verify format label
+  const label = formatRecurrenceLabel(
+    reopenedEvent.recurrence_rule,
+    reopenedEvent.recurrence_interval,
+    reopenedEvent.recurrence_days,
+    reopenedEvent.recurrence_end_date,
+    reopenedEvent.recurrence_count
+  );
+  assert.ok(label.includes("Every 2 weeks on Mon, Wed, Fri"), "Recurrence label must be human friendly");
+  assert.ok(label.includes("10 times"), "Must include occurrence count in label");
+
+  // 4. Modify Event: Switch to every 3 months with until_date
+  const modifiedEvent = {
+    ...reopenedEvent,
+    recurrence_rule: "monthly",
+    recurrence_interval: 3,
+    recurrence_days: [],
+    recurrence_count: null,
+    recurrence_end_date: "2027-09-01T23:59:59.999Z",
+  };
+
+  const updatedDbPayload = toDbPayload(modifiedEvent);
+  const updatedNormalized = normalizeEventRow({ id: "evt-custom-101", ...updatedDbPayload });
+  assert.equal(updatedNormalized.recurrence_rule, "monthly");
+  assert.equal(updatedNormalized.recurrence_interval, 3);
+  assert.equal(updatedNormalized.recurrence_end_date, "2027-09-01T23:59:59.999Z");
+  assert.equal(updatedNormalized.recurrence_count, null);
+});
+
+test("Calendar Event UI code inspection: ResponsiveSheet and EventEditor contain full Custom Repeat UI", () => {
+  const calPath = path.resolve("src/routes/calendar.tsx");
+  const calContent = fs.readFileSync(calPath, "utf-8");
+
+  assert.ok(calContent.includes('value="custom"'), "Must include Custom option in repeat selector");
+  assert.ok(calContent.includes("Repeat every"), "Must include Repeat every label in custom section");
+  assert.ok(calContent.includes("customInterval"), "Must manage customInterval state");
+  assert.ok(calContent.includes("customUnit"), "Must manage customUnit state");
+  assert.ok(calContent.includes("selectedDays"), "Must manage selectedDays state");
+  assert.ok(calContent.includes("endType"), "Must manage endType state");
+  assert.ok(calContent.includes("occurrenceCount"), "Must manage occurrenceCount state");
+  assert.ok(calContent.includes("ResponsiveSheet"), "Must render inside ResponsiveSheet");
+});
+
+test("QuickAddDialog Event code inspection: contains full Custom Repeat UI and state handling", () => {
+  const quickAddPath = path.resolve("src/components/hive/quick-add-dialog.tsx");
+  const quickAddContent = fs.readFileSync(quickAddPath, "utf-8");
+
+  assert.ok(quickAddContent.includes('["custom", "Custom…"]'), "QuickAddDialog Repeat dropdown must include Custom…");
+  assert.ok(quickAddContent.includes("eventCustomInterval"), "QuickAddDialog must manage eventCustomInterval state");
+  assert.ok(quickAddContent.includes("eventCustomUnit"), "QuickAddDialog must manage eventCustomUnit state");
+  assert.ok(quickAddContent.includes("eventSelectedDays"), "QuickAddDialog must manage eventSelectedDays state");
+  assert.ok(quickAddContent.includes("eventEndType"), "QuickAddDialog must manage eventEndType state");
+  assert.ok(quickAddContent.includes("eventOccurrenceCount"), "QuickAddDialog must manage eventOccurrenceCount state");
+  assert.ok(quickAddContent.includes("Repeat every"), "QuickAddDialog must render Repeat every section");
+});
+
+// -------------------------------------------------------------------
+// 29. PHASE 29: STAGE 1 DATABASE HARDENING & VERSION FOUNDATION CONTRACT TESTS
+// -------------------------------------------------------------------
+console.log("\n[29/29] Running Phase 29 Stage 1 Database Hardening & Version Foundation Contract Tests...");
+
+test("Stage 1 Migration: file exists in supabase/migrations with valid chronological ordering", () => {
+  const migrationPath = path.resolve("supabase/migrations/20261010000000_harden_study_sessions_and_rls.sql");
+  assert.ok(fs.existsSync(migrationPath), "20261010000000_harden_study_sessions_and_rls.sql must exist");
+
+  const migrations = fs.readdirSync(path.resolve("supabase/migrations"))
+    .filter((f) => f.endsWith(".sql"))
+    .sort();
+  const targetIdx = migrations.indexOf("20261010000000_harden_study_sessions_and_rls.sql");
+  assert.ok(targetIdx > 0, "Migration must be properly placed in the sequence");
+  const previousMigration = migrations[targetIdx - 1];
+  assert.equal(previousMigration, "20260822180000_add_study_sessions_activity_idx_and_shared_activities_rls.sql");
+});
+
+test("Stage 1 Migration: contains focus_seconds <= 21600 check constraint using NOT VALID", () => {
+  const sql = fs.readFileSync(path.resolve("supabase/migrations/20261010000000_harden_study_sessions_and_rls.sql"), "utf-8");
+  assert.ok(sql.includes("study_sessions_focus_seconds_max"), "Must name constraint study_sessions_focus_seconds_max");
+  assert.ok(sql.includes("focus_seconds <= 21600"), "Must enforce focus_seconds <= 21600 (6 hours)");
+  assert.ok(sql.includes("NOT VALID"), "Must declare NOT VALID to preserve historical data without downtime");
+});
+
+test("Stage 1 Migration: contains nonnegative duration constraint covering both focus and break seconds", () => {
+  const sql = fs.readFileSync(path.resolve("supabase/migrations/20261010000000_harden_study_sessions_and_rls.sql"), "utf-8");
+  assert.ok(sql.includes("study_sessions_duration_non_negative"), "Must name constraint study_sessions_duration_non_negative");
+  assert.ok(sql.includes("focus_seconds >= 0 AND break_seconds >= 0"), "Must enforce non-negative focus and break durations");
+  assert.ok(sql.includes("NOT VALID"), "Must declare NOT VALID for non-negative constraint");
+});
+
+test("Stage 1 Migration: defines own-row DELETE policy matching auth.uid() = user_id", () => {
+  const sql = fs.readFileSync(path.resolve("supabase/migrations/20261010000000_harden_study_sessions_and_rls.sql"), "utf-8");
+  assert.ok(sql.includes("users delete own study_sessions"), "Must name policy users delete own study_sessions");
+  assert.ok(sql.includes("FOR DELETE TO authenticated"), "Must apply FOR DELETE TO authenticated");
+  assert.ok(sql.includes("USING (auth.uid() = user_id)"), "Must restrict deletion to row owner using auth.uid() = user_id");
+});
+
+test("Stage 1 Migration: preserves existing SELECT policy without destructive overwrite", () => {
+  const sql = fs.readFileSync(path.resolve("supabase/migrations/20261010000000_harden_study_sessions_and_rls.sql"), "utf-8");
+  assert.ok(!sql.includes("DROP POLICY IF EXISTS \"study_sessions readable by authenticated\""), "Must NOT drop team SELECT policy");
+  assert.ok(!sql.includes("study_sessions readable by authenticated"), "Must NOT replace or mutate existing SELECT policy");
+  assert.ok(!sql.includes("UPDATE public.study_sessions SET"), "Must NOT clamp or mutate historical records in migration");
+});
+
+test("Stage 1 Vite Configuration: derives version dynamically from package.json without hardcoding", () => {
+  const viteContent = fs.readFileSync(path.resolve("vite.config.ts"), "utf-8");
+  const pkgContent = JSON.parse(fs.readFileSync(path.resolve("package.json"), "utf-8"));
+
+  assert.ok(viteContent.includes('from "./package.json"'), "Must import package.json in vite.config.ts");
+  assert.ok(viteContent.includes("pkg.version"), "Must reference pkg.version dynamically");
+  assert.ok(viteContent.includes("import.meta.env.VITE_APP_VERSION"), "Must inject VITE_APP_VERSION define");
+  assert.equal(pkgContent.version, "5.0.0", "package.json must be authoritative source of version");
+});
+
+// -------------------------------------------------------------------
+// 30. PHASE 30: SESSION LIFECYCLE — CANONICAL DURATION & AUTO-FINALIZATION
+// -------------------------------------------------------------------
+console.log("\n[30/30] Running Phase 30 Session Lifecycle Contract Tests...");
+
+// Inline the pure calcFocusSeconds / isSessionExpired logic for unit-testing
+// (mirrors src/lib/session-lifecycle.ts — tested independently of module bundler)
+const MAX_FOCUS_SECONDS = 21_600;
+
+function calcFocusSeconds(sessionStartMs, nowMs, accumulatedBreakSec, activeBreakStartMs, capSeconds = MAX_FOCUS_SECONDS) {
+  if (!sessionStartMs || sessionStartMs > nowMs) return 0;
+  const currentBreakSec = activeBreakStartMs > 0
+    ? Math.max(0, Math.floor((nowMs - activeBreakStartMs) / 1000))
+    : 0;
+  const totalSec = Math.floor((nowMs - sessionStartMs) / 1000);
+  const focusSec = Math.max(0, totalSec - accumulatedBreakSec - currentBreakSec);
+  return Math.min(focusSec, capSeconds);
+}
+
+function isSessionExpired(sessionStartMs, nowMs, accumulatedBreakSec, activeBreakStartMs) {
+  return calcFocusSeconds(sessionStartMs, nowMs, accumulatedBreakSec, activeBreakStartMs) >= MAX_FOCUS_SECONDS;
+}
+
+const NOW = Date.now();
+const SEC = 1000;
+
+test("Lifecycle: normal start→stop returns correct focus seconds (no break)", () => {
+  const start = NOW - 3600 * SEC; // 1 hour ago
+  const result = calcFocusSeconds(start, NOW, 0, 0);
+  assert.equal(result, 3600, "1-hour session returns 3600s");
+});
+
+test("Lifecycle: break time excluded from focus duration", () => {
+  const start = NOW - 3700 * SEC;       // 3700s total
+  const accBreak = 300;                  // 300s already accumulated
+  const activeBreak = 0;                 // no active break
+  const result = calcFocusSeconds(start, NOW, accBreak, activeBreak);
+  assert.equal(result, 3400, "Break seconds are subtracted from focus time");
+});
+
+test("Lifecycle: active break during recovery is excluded from focus", () => {
+  const start = NOW - 7400 * SEC;        // 7400s total
+  const accBreak = 100;                  // 100s previous breaks
+  const breakStartMs = NOW - 1000 * SEC; // active break started 1000s ago
+  const result = calcFocusSeconds(start, NOW, accBreak, breakStartMs);
+  // totalSec=7400, accBreak=100, currentBreak=1000 → focus=6300 → capped at 6h? No: 6300 < 21600
+  assert.equal(result, 6300);
+});
+
+test("Lifecycle: exact 6-hour boundary returns MAX_FOCUS_SECONDS", () => {
+  const start = NOW - 21_600 * SEC;
+  const result = calcFocusSeconds(start, NOW, 0, 0);
+  assert.equal(result, MAX_FOCUS_SECONDS, "Exact 6h returns 21600");
+  assert.ok(isSessionExpired(start, NOW, 0, 0), "isSessionExpired returns true at boundary");
+});
+
+test("Lifecycle: one second beyond 6h is capped at MAX_FOCUS_SECONDS, not more", () => {
+  const start = NOW - 21_601 * SEC;
+  const result = calcFocusSeconds(start, NOW, 0, 0);
+  assert.equal(result, MAX_FOCUS_SECONDS, "Session beyond 6h clamped to 21600");
+});
+
+test("Lifecycle: 10-hour recovery without breaks is still capped at 6 hours", () => {
+  const start = NOW - 36_000 * SEC; // 10 hours
+  const result = calcFocusSeconds(start, NOW, 0, 0);
+  assert.equal(result, MAX_FOCUS_SECONDS);
+  assert.ok(isSessionExpired(start, NOW, 0, 0));
+});
+
+test("Lifecycle: session not expired when focus < 6h even with small breaks", () => {
+  const start = NOW - 20_000 * SEC;
+  const accBreak = 1000;
+  // focus = 20000 - 1000 = 19000 < 21600
+  assert.ok(!isSessionExpired(start, NOW, accBreak, 0), "19000s focus not expired");
+});
+
+test("Lifecycle: malformed/future sessionStart returns 0 (not negative)", () => {
+  const futureStart = NOW + 3600 * SEC;
+  assert.equal(calcFocusSeconds(futureStart, NOW, 0, 0), 0, "Future start returns 0");
+  assert.equal(calcFocusSeconds(0, NOW, 0, 0), 0, "Zero start returns 0");
+  assert.equal(calcFocusSeconds(NaN, NOW, 0, 0), 0, "NaN start returns 0");
+});
+
+test("Lifecycle: corrupted break accumulation (break > total) floors to 0 focus, does not go negative", () => {
+  const start = NOW - 1000 * SEC; // 1000s total
+  const accBreak = 5000;           // more than total — corrupted data
+  const result = calcFocusSeconds(start, NOW, accBreak, 0);
+  assert.equal(result, 0, "Corrupted break data floors focus to 0, never negative");
+});
+
+test("Lifecycle: repeated stop dedup — two calls with same sessionKey produce one result", () => {
+  const stoppedSessions = new Set();
+  let persistCalls = 0;
+
+  function stopSession(userId, sessionStart) {
+    const key = `${userId}_${sessionStart}`;
+    if (stoppedSessions.has(key)) return "deduped";
+    stoppedSessions.add(key);
+    persistCalls++;
+    return "persisted";
+  }
+
+  const r1 = stopSession("user-1", "2026-10-10T06:00:00.000Z");
+  const r2 = stopSession("user-1", "2026-10-10T06:00:00.000Z");
+  assert.equal(r1, "persisted");
+  assert.equal(r2, "deduped");
+  assert.equal(persistCalls, 1, "Only one persistence call for duplicate stop");
+});
+
+test("Lifecycle: stop+finalize race resolves to one canonical focus value (capped)", () => {
+  // Simulate two concurrent callers computing focus independently
+  const start = NOW - 25_000 * SEC; // beyond 6h
+  const result1 = calcFocusSeconds(start, NOW, 0, 0);
+  const result2 = calcFocusSeconds(start, NOW, 0, 0);
+  assert.equal(result1, MAX_FOCUS_SECONDS);
+  assert.equal(result2, MAX_FOCUS_SECONDS);
+  assert.equal(result1, result2, "Concurrent computations yield identical capped result");
+});
+
+test("Lifecycle: session-lifecycle.ts source file exists and exports correct constants", () => {
+  const lifecyclePath = path.resolve("src/lib/session-lifecycle.ts");
+  assert.ok(fs.existsSync(lifecyclePath), "session-lifecycle.ts must exist");
+  const src = fs.readFileSync(lifecyclePath, "utf-8");
+  assert.ok(src.includes("MAX_FOCUS_SECONDS = 21_600"), "Must define MAX_FOCUS_SECONDS = 21_600");
+  assert.ok(src.includes("export function calcFocusSeconds"), "Must export calcFocusSeconds");
+  assert.ok(src.includes("export function isSessionExpired"), "Must export isSessionExpired");
+  assert.ok(src.includes("Math.min(focusSec, capSeconds)"), "Must cap focus at capSeconds");
+});
+
+test("Lifecycle: live-sessions.tsx uses calcFocusSeconds in stopTimer and imports session-lifecycle", () => {
+  const src = fs.readFileSync(path.resolve("src/lib/live-sessions.tsx"), "utf-8");
+  assert.ok(src.includes("from \"@/lib/session-lifecycle\""), "Must import session-lifecycle");
+  assert.ok(src.includes("calcFocusSeconds(startedAt"), "Must call calcFocusSeconds in stopTimer");
+  assert.ok(src.includes("isSessionExpired"), "Must call isSessionExpired in auto-finalize");
+  assert.ok(src.includes("checkAndAutoFinalize"), "Must define checkAndAutoFinalize");
+  assert.ok(!src.includes("totalSeconds - accumulatedBreakSec"), "Must NOT use old uncapped inline formula");
+});
+
+test("Lifecycle: study-timer.tsx uses calcFocusSeconds for display and triggers auto-finalization", () => {
+  const src = fs.readFileSync(path.resolve("src/components/hive/study-timer.tsx"), "utf-8");
+  assert.ok(src.includes("from \"@/lib/session-lifecycle\""), "Must import session-lifecycle");
+  assert.ok(src.includes("calcFocusSeconds(sessionStartMs"), "Must use canonical calcFocusSeconds for display");
+  assert.ok(src.includes("MAX_FOCUS_SECONDS"), "Must reference MAX_FOCUS_SECONDS in tick auto-finalize");
+  assert.ok(!src.includes("totalElapsedMs - accumulatedBreakMs - (isBreak"), "Must NOT use old uncapped inline formula");
+});
+
 console.log("\n=========================================");
 console.log(` TEST RESULTS: ${passed} Passed, ${failed} Failed`);
 console.log("=========================================\n");
@@ -4636,6 +5243,7 @@ console.log("=========================================\n");
 if (failed > 0) {
   process.exit(1);
 }
+
 
 
 

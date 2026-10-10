@@ -7,6 +7,8 @@ import {
   FileText, StickyNote, Sparkles, X, Calendar,
 } from "lucide-react";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { Drawer, DrawerContent } from "@/components/ui/drawer";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
@@ -18,7 +20,7 @@ import { useAuth } from "@/lib/auth";
 import { useProjects } from "@/lib/projects";
 import { useVault, detectKindFromUrl, type VaultKind } from "@/lib/vault";
 import { useCalendar, EVENT_TYPES, type EventType } from "@/lib/calendar";
-import { INDEX_TO_WEEKDAY } from "@/lib/calendar/recurrence";
+import { INDEX_TO_WEEKDAY, WEEKDAYS, type WeekDay, type RecurrenceFrequency } from "@/lib/calendar/recurrence";
 
 const kinds: { id: QuickAddKind; label: string; icon: typeof CheckSquare; hint: string; placeholder: string }[] = [
   { id: "task",         label: "Task",         icon: CheckSquare,  hint: "Something to get done", placeholder: "Finish DSA — Segment Trees…" },
@@ -44,6 +46,7 @@ const RESOURCE_FOLDERS = ["DSA", "Machine Learning", "OS", "DBMS", "GATE", "Plac
 export function QuickAddDialog() {
   const [open, setOpen] = useState(false);
   const [kind, setKind] = useState<QuickAddKind>("task");
+  const isMobile = useIsMobile();
 
   useEffect(() => {
     const handler = (e: Event) => {
@@ -65,18 +68,28 @@ export function QuickAddDialog() {
     };
   }, []);
 
+  if (isMobile) {
+    return (
+      <Drawer open={open} onOpenChange={setOpen}>
+        <DrawerContent className="max-h-[90vh] flex flex-col p-0">
+          <QuickAddBody kind={kind} setKind={setKind} onClose={() => setOpen(false)} isMobile={true} />
+        </DrawerContent>
+      </Drawer>
+    );
+  }
+
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent className="p-0 gap-0 max-w-xl w-[calc(100vw-1.5rem)] max-h-[90vh] overflow-y-auto">
-        <QuickAddBody kind={kind} setKind={setKind} onClose={() => setOpen(false)} />
+        <QuickAddBody kind={kind} setKind={setKind} onClose={() => setOpen(false)} isMobile={false} />
       </DialogContent>
     </Dialog>
   );
 }
 
 function QuickAddBody({
-  kind, setKind, onClose,
-}: { kind: QuickAddKind; setKind: (k: QuickAddKind) => void; onClose: () => void }) {
+  kind, setKind, onClose, isMobile,
+}: { kind: QuickAddKind; setKind: (k: QuickAddKind) => void; onClose: () => void; isMobile?: boolean }) {
   const { user } = useAuth();
   const { createProject } = useProjects();
   const { addLink: addVaultLink } = useVault();
@@ -92,6 +105,15 @@ function QuickAddBody({
   const [eventType, setEventType] = useState<EventType>("study");
   const [eventSubject, setEventSubject] = useState("");
   const [eventRepeat, setEventRepeat] = useState<string>("none");
+  const [eventCustomInterval, setEventCustomInterval] = useState<number>(1);
+  const [eventCustomUnit, setEventCustomUnit] = useState<RecurrenceFrequency>("weekly");
+  const [eventSelectedDays, setEventSelectedDays] = useState<WeekDay[]>([
+    INDEX_TO_WEEKDAY[new Date().getDay()],
+  ]);
+  const [eventEndType, setEventEndType] = useState<"never" | "until_date" | "after_count">("never");
+  const [eventEndDate, setEventEndDate] = useState<string>("");
+  const [eventOccurrenceCount, setEventOccurrenceCount] = useState<string>("10");
+
   const [pinned, setPinned] = useState(false);
   const [resourceKind, setResourceKind] = useState<ResourceKind>("note");
   const [url, setUrl] = useState("");
@@ -99,9 +121,20 @@ function QuickAddBody({
 
   const activeKind = useMemo(() => kinds.find(k => k.id === kind)!, [kind]);
 
+  const toggleEventDay = (day: WeekDay) => {
+    setEventSelectedDays((prev) =>
+      prev.includes(day)
+        ? (prev.length > 1 ? prev.filter((d) => d !== day) : prev)
+        : [...prev, day]
+    );
+  };
+
   const reset = () => {
     setTitle(""); setNotes(""); setDueDate(""); setPriority("medium");
     setScope("personal"); setEventType("study"); setEventSubject(""); setEventRepeat("none");
+    setEventCustomInterval(1); setEventCustomUnit("weekly");
+    setEventSelectedDays([INDEX_TO_WEEKDAY[new Date().getDay()]]);
+    setEventEndType("never"); setEventEndDate(""); setEventOccurrenceCount("10");
     setPinned(false); setResourceKind("note"); setUrl(""); setFolder("Notes");
   };
 
@@ -133,7 +166,34 @@ function QuickAddBody({
     } else if (kind === "event") {
       if (!user) { toast.error("Sign in to schedule events"); return; }
       const startsAt = dueDate ? new Date(dueDate).toISOString() : new Date().toISOString();
-      const rule = eventRepeat === "none" ? null : (eventRepeat as any);
+      let recurrenceRule: RecurrenceFrequency | null = null;
+      let recurrenceInterval: number = 1;
+      let recurrenceDays: WeekDay[] = [];
+      let recurrenceEndDate: string | null = null;
+      let recurrenceCount: number | null = null;
+
+      if (eventRepeat === "daily") {
+        recurrenceRule = "daily";
+      } else if (eventRepeat === "weekdays") {
+        recurrenceRule = "weekdays";
+      } else if (eventRepeat === "weekly") {
+        recurrenceRule = "weekly";
+        recurrenceDays = [INDEX_TO_WEEKDAY[new Date(startsAt).getDay()]];
+      } else if (eventRepeat === "monthly") {
+        recurrenceRule = "monthly";
+      } else if (eventRepeat === "yearly") {
+        recurrenceRule = "yearly";
+      } else if (eventRepeat === "custom") {
+        recurrenceRule = eventCustomUnit;
+        recurrenceInterval = Math.max(1, eventCustomInterval || 1);
+        recurrenceDays = eventCustomUnit === "weekly" ? (eventSelectedDays.length > 0 ? eventSelectedDays : [INDEX_TO_WEEKDAY[new Date(startsAt).getDay()]]) : [];
+        if (eventEndType === "until_date" && eventEndDate) {
+          recurrenceEndDate = new Date(eventEndDate + "T23:59:59.999Z").toISOString();
+        } else if (eventEndType === "after_count" && eventOccurrenceCount) {
+          recurrenceCount = Math.max(1, parseInt(eventOccurrenceCount, 10) || 1);
+        }
+      }
+
       const ev = await createCalendarEvent({
         title: t,
         description: n ?? null,
@@ -145,15 +205,15 @@ function QuickAddBody({
         location: null,
         reminder_minutes: 15,
         visibility: scope === "personal" ? "private" : "shared",
-        recurrence_rule: rule,
-        recurrence_interval: 1,
-        recurrence_days: rule === "weekly" ? [INDEX_TO_WEEKDAY[new Date(startsAt).getDay()]] : [],
-        recurrence_end_date: null,
-        recurrence_count: null,
+        recurrence_rule: recurrenceRule,
+        recurrence_interval: recurrenceInterval,
+        recurrence_days: recurrenceDays,
+        recurrence_end_date: recurrenceEndDate,
+        recurrence_count: recurrenceCount,
         recurrence_exceptions: [],
       });
       if (!ev) return;
-      toast.success(rule ? "Recurring series scheduled" : "Event scheduled", { description: t });
+      toast.success(recurrenceRule ? "Recurring series scheduled" : "Event scheduled", { description: t });
     } else if (kind === "resource") {
       if (!user) { toast.error("Sign in to add resources"); return; }
       const urlCheck = urlOrEmpty.safeParse(url);
@@ -197,13 +257,17 @@ function QuickAddBody({
   };
 
   return (
-    <div onKeyDown={onKeyDown}>
+    <div onKeyDown={onKeyDown} className="flex flex-col h-full">
       {/* Header */}
-      <div className="flex items-center gap-2 px-3 h-11 border-b">
+      <div className="flex items-center gap-2 px-4 h-11 border-b shrink-0">
         <Sparkles className="w-3.5 h-3.5 text-primary" />
-        <span className="text-[12.5px] font-medium">Quick add</span>
-        <kbd className="ml-auto text-[10px] text-muted-foreground border rounded px-1 py-0.5">⌘N</kbd>
-        <button onClick={onClose} className="text-muted-foreground hover:text-foreground p-1 -mr-1 rounded"><X className="w-3.5 h-3.5" /></button>
+        <span className="text-[13px] font-semibold">Quick add</span>
+        {!isMobile && (
+          <kbd className="ml-auto text-[10px] text-muted-foreground border rounded px-1 py-0.5">⌘N</kbd>
+        )}
+        <button onClick={onClose} className={cn("text-muted-foreground hover:text-foreground p-1 rounded", isMobile && "ml-auto")}>
+          <X className="w-4 h-4" />
+        </button>
       </div>
 
       {/* Kind switcher */}
@@ -235,7 +299,7 @@ function QuickAddBody({
       </div>
 
       {/* Body */}
-      <div className="p-3 space-y-3">
+      <div className="p-4 space-y-3 flex-1 overflow-y-auto overscroll-contain">
         <div>
           <Input
             autoFocus
@@ -292,9 +356,132 @@ function QuickAddBody({
                   ["weekly", "Every week"],
                   ["monthly", "Every month"],
                   ["yearly", "Every year"],
+                  ["custom", "Custom…"],
                 ]}
               />
             </div>
+
+            {/* Custom Repeat Configuration */}
+            {eventRepeat === "custom" && (
+              <div className="space-y-2.5 p-2.5 rounded-lg border bg-muted/20 text-[12px]">
+                <div className="flex items-center gap-2">
+                  <span className="text-muted-foreground text-[11.5px] shrink-0">Repeat every</span>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={99}
+                    value={eventCustomInterval}
+                    onChange={(e) => setEventCustomInterval(Math.max(1, parseInt(e.target.value, 10) || 1))}
+                    className="h-8 w-16 text-[12.5px] bg-background"
+                  />
+                  <Select value={eventCustomUnit} onValueChange={(v) => setEventCustomUnit(v as RecurrenceFrequency)}>
+                    <SelectTrigger className="h-8 text-[12.5px] bg-background flex-1">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="daily">Day(s)</SelectItem>
+                      <SelectItem value="weekly">Week(s)</SelectItem>
+                      <SelectItem value="monthly">Month(s)</SelectItem>
+                      <SelectItem value="yearly">Year(s)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                {eventCustomUnit === "weekly" && (
+                  <div className="space-y-1">
+                    <div className="text-[11px] text-muted-foreground">Repeat on</div>
+                    <div className="flex items-center gap-1">
+                      {WEEKDAYS.map((w) => {
+                        const isSel = eventSelectedDays.includes(w.id);
+                        return (
+                          <button
+                            key={w.id}
+                            type="button"
+                            onClick={() => toggleEventDay(w.id)}
+                            className={cn(
+                              "flex-1 h-7 rounded text-[11px] font-medium transition-colors border",
+                              isSel
+                                ? "bg-primary text-primary-foreground border-primary"
+                                : "bg-background text-muted-foreground border-input hover:bg-muted"
+                            )}
+                          >
+                            {w.short[0]}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* End condition */}
+                <div className="space-y-1.5 pt-1 border-t">
+                  <div className="text-[11px] text-muted-foreground">Ends</div>
+                  <div className="space-y-1.5">
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="radio"
+                        name="quickAddEndType"
+                        value="never"
+                        checked={eventEndType === "never"}
+                        onChange={() => setEventEndType("never")}
+                        className="accent-primary"
+                      />
+                      <span>Never</span>
+                    </label>
+
+                    <div className="flex items-center gap-2">
+                      <label className="flex items-center gap-2 cursor-pointer shrink-0">
+                        <input
+                          type="radio"
+                          name="quickAddEndType"
+                          value="until_date"
+                          checked={eventEndType === "until_date"}
+                          onChange={() => setEventEndType("until_date")}
+                          className="accent-primary"
+                        />
+                        <span>On date</span>
+                      </label>
+                      {eventEndType === "until_date" && (
+                        <Input
+                          type="date"
+                          value={eventEndDate}
+                          onChange={(e) => setEventEndDate(e.target.value)}
+                          className="h-7 text-[12px] bg-background flex-1"
+                        />
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <label className="flex items-center gap-2 cursor-pointer shrink-0">
+                        <input
+                          type="radio"
+                          name="quickAddEndType"
+                          value="after_count"
+                          checked={eventEndType === "after_count"}
+                          onChange={() => setEventEndType("after_count")}
+                          className="accent-primary"
+                        />
+                        <span>After</span>
+                      </label>
+                      {eventEndType === "after_count" && (
+                        <div className="flex items-center gap-1">
+                          <Input
+                            type="number"
+                            min={1}
+                            max={999}
+                            value={eventOccurrenceCount}
+                            onChange={(e) => setEventOccurrenceCount(e.target.value)}
+                            className="h-7 w-16 text-[12px] bg-background"
+                          />
+                          <span className="text-[11.5px] text-muted-foreground">occurrences</span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
             <div>
               <div className="text-[10px] uppercase tracking-wider text-muted-foreground mb-1">Subject / Tag (Optional)</div>
               <Input
@@ -373,13 +560,27 @@ function QuickAddBody({
       </div>
 
       {/* Footer */}
-      <div className="flex items-center gap-2 px-3 h-11 border-t bg-muted/30">
-        <span className="text-[11px] text-muted-foreground">
-          <kbd className="border rounded px-1 py-0.5">⌘</kbd> + <kbd className="border rounded px-1 py-0.5">↵</kbd> to save
-        </span>
-        <div className="ml-auto flex gap-1.5">
-          <Button variant="ghost" size="sm" onClick={onClose} className="h-7 text-[12px]">Cancel</Button>
-          <Button size="sm" onClick={submit} disabled={!title.trim()} className="h-7 text-[12px]">
+      <div className="flex items-center gap-2 px-4 py-3 border-t bg-background sm:bg-muted/30 shrink-0">
+        {!isMobile && (
+          <span className="text-[11px] text-muted-foreground">
+            <kbd className="border rounded px-1 py-0.5">⌘</kbd> + <kbd className="border rounded px-1 py-0.5">↵</kbd> to save
+          </span>
+        )}
+        <div className={cn("flex gap-2", isMobile ? "w-full" : "ml-auto")}>
+          <Button
+            variant="outline"
+            size={isMobile ? "default" : "sm"}
+            onClick={onClose}
+            className={cn(isMobile ? "flex-1 h-9 text-[13px]" : "h-7 text-[12px]")}
+          >
+            Cancel
+          </Button>
+          <Button
+            size={isMobile ? "default" : "sm"}
+            onClick={submit}
+            disabled={!title.trim()}
+            className={cn(isMobile ? "flex-1 h-9 text-[13px]" : "h-7 text-[12px]")}
+          >
             Create {activeKind.label.toLowerCase()}
           </Button>
         </div>

@@ -1,5 +1,5 @@
 import { defineConfig as defineLovableConfig } from "@lovable.dev/vite-tanstack-config";
-import { defineConfig } from "vite";
+import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
 import { TanStackRouterVite } from "@tanstack/router-plugin/vite";
 import tsconfigPaths from "vite-tsconfig-paths";
@@ -22,11 +22,22 @@ function emptyManifestPlugin() {
   };
 }
 
+import pkg from "./package.json" with { type: "json" };
+
 export default defineConfig((env) => {
   const isCapacitor = env.mode === "capacitor" || process.env.VITE_APP_TARGET === "capacitor";
 
   if (isCapacitor) {
+    const loadedEnv = loadEnv(env.mode, process.cwd(), "VITE_");
+    const envDefine: Record<string, string> = {
+      "import.meta.env.VITE_APP_VERSION": JSON.stringify(pkg.version),
+    };
+    for (const [key, value] of Object.entries(loadedEnv)) {
+      envDefine[`import.meta.env.${key}`] = JSON.stringify(value);
+    }
+
     return {
+      define: envDefine,
       plugins: [
         emptyManifestPlugin(),
         TanStackRouterVite({ target: "react", autoCodeSplitting: true }),
@@ -54,6 +65,11 @@ export default defineConfig((env) => {
   }
 
   return defineLovableConfig({
+    vite: {
+      define: {
+        "import.meta.env.VITE_APP_VERSION": JSON.stringify(pkg.version),
+      },
+    },
     tanstackStart: {
       // Redirect TanStack Start's bundled server entry to src/server.ts (our SSR error wrapper).
       // nitro/vite builds from this
@@ -61,5 +77,6 @@ export default defineConfig((env) => {
     },
   })(env);
 });
+
 
 

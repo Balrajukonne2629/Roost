@@ -10,6 +10,7 @@ import { calculateIndividualStreak, calculateTeamStreak, calculateTodayFocusSeco
 import { cleanActivityDisplayName, normalizeActivityKey } from "@/lib/activity-normalization";
 import { roostWidgetBridge } from "@/lib/services/roost-widget-bridge";
 import { timerNotificationService } from "@/lib/services/timer-notification.service";
+import { calcFocusSeconds, isSessionExpired, MAX_FOCUS_SECONDS } from "@/lib/session-lifecycle";
 import { notificationService } from "@/lib/services/notification.service";
 import { platformNotificationScheduler } from "@/lib/services/platform-notification-scheduler";
 import { SessionSummaryDialog } from "@/components/hive/session-summary-dialog";
@@ -130,7 +131,37 @@ export function LiveSessionsProvider({ children }: { children: ReactNode }) {
       }
       setProfiles(profileList);
       if (s.data) setSessions(s.data as unknown as LiveSessionRow[]);
-      if (ss.data) setStudySessions(ss.data as unknown as StudySessionRow[]);
+      if (ss.data) {
+        const rawSessions = ss.data as unknown as StudySessionRow[];
+        // Deduplicate duplicate sessions sharing identical user, subject, and started_at
+        const seenMap = new Map<string, StudySessionRow>();
+        const dupIds: string[] = [];
+        const cleanSessions: StudySessionRow[] = [];
+        for (const sess of rawSessions) {
+          const key = `${sess.user_id}_${sess.subject}_${sess.started_at}`;
+          const existing = seenMap.get(key);
+          if (existing) {
+            if ((sess.focus_seconds || 0) > (existing.focus_seconds || 0)) {
+              dupIds.push(existing.id);
+              seenMap.set(key, sess);
+              const idx = cleanSessions.findIndex((x) => x.id === existing.id);
+              if (idx >= 0) cleanSessions[idx] = sess;
+            } else {
+              dupIds.push(sess.id);
+            }
+          } else {
+            seenMap.set(key, sess);
+            cleanSessions.push(sess);
+          }
+        }
+        setStudySessions(cleanSessions);
+        if (dupIds.length > 0 && user) {
+          console.warn("[LiveSessionsProvider] Cleaning up duplicate legacy sessions:", dupIds);
+          for (const dId of dupIds) {
+            void supabase.from("study_sessions").delete().eq("id", dId);
+          }
+        }
+      }
       setReady(true);
     })();
 
@@ -197,7 +228,10 @@ export function LiveSessionsProvider({ children }: { children: ReactNode }) {
     })();
   }, [user]);
 
+  const lastLocalActionRef = useRef(0);
+
   const updateMine = useCallback(async (patch: Partial<Omit<LiveSessionRow, "user_id" | "updated_at">>) => {
+    lastLocalActionRef.current = Date.now();
     const id = meIdRef.current || user?.id;
     if (!id) return;
     const nowIso = new Date().toISOString();
@@ -427,20 +461,26 @@ export function LiveSessionsProvider({ children }: { children: ReactNode }) {
 
   const me = members.find((m) => m.user_id === user?.id) ?? null;
   const session = user ? sessions.find((s) => s.user_id === user.id) ?? null : null;
+  const sessionRef = useRef(session);
+  useEffect(() => {
+    sessionRef.current = session;
+  }, [session]);
 
   // Reconcile and adopt session state from native Android widget if started/updated outside app
   const reconcileWidgetState = useCallback(async () => {
     if (!user) return;
+    if (Date.now() - lastLocalActionRef.current < 3000) return;
     try {
       const widgetState = await roostWidgetBridge.getWidgetSessionState();
       if (!widgetState) return;
 
+      const currentSession = sessionRef.current;
       const isWidgetActive = widgetState.status === "studying" || widgetState.status === "paused";
-      const isAppActive = session?.status === "studying" || session?.status === "paused" || session?.status === "coding" || session?.status === "reading";
+      const isAppActive = currentSession?.status === "studying" || currentSession?.status === "paused" || currentSession?.status === "coding" || currentSession?.status === "reading";
 
       if (isWidgetActive) {
         const widgetStartMs = widgetState.sessionStart ? new Date(widgetState.sessionStart).getTime() : 0;
-        const appStartMs = session?.session_start ? new Date(session.session_start).getTime() : 0;
+        const appStartMs = currentSession?.session_start ? new Date(currentSession.session_start).getTime() : 0;
 
         let lastStoppedMs = 0;
         if (typeof window !== "undefined") {
@@ -454,7 +494,7 @@ export function LiveSessionsProvider({ children }: { children: ReactNode }) {
           return;
         }
 
-        if (!isAppActive || widgetStartMs > appStartMs || widgetState.status !== session?.status) {
+        if (!isAppActive || widgetStartMs > appStartMs || widgetState.status !== currentSession?.status) {
           if (widgetState.sessionStart && typeof window !== "undefined") {
             try {
               localStorage.setItem(`roost_session_start_${user.id}`, widgetState.sessionStart);
@@ -479,7 +519,7 @@ export function LiveSessionsProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       console.warn("[LiveSessions] reconcileWidgetState error:", err);
     }
-  }, [user, session, updateMine]);
+  }, [user, updateMine]);
 
   useEffect(() => {
     void reconcileWidgetState();
@@ -600,6 +640,9 @@ export function LiveSessionsProvider({ children }: { children: ReactNode }) {
   }, [session, updateMine, user?.id]);
 
   const isStoppingTimerRef = useRef(false);
+  const stoppedSessionStartsRef = useRef<Set<string>>(new Set());
+  // ponytail: stable ref so auto-finalize can call stopTimer without circular useCallback dep
+  const stopTimerRef = useRef<() => Promise<void>>(async () => {});
 
   const stopTimer = useCallback(async () => {
     if (isStoppingTimerRef.current) return;
@@ -620,17 +663,29 @@ export function LiveSessionsProvider({ children }: { children: ReactNode }) {
           console.error("[stopTimer] Cannot persist session: No user authenticated");
           return;
         }
+
+        const sessionKey = `${id}_${new Date(startedAt).toISOString()}`;
+        if (stoppedSessionStartsRef.current.has(sessionKey)) {
+          console.warn("[stopTimer] Deduplicating repeat stop call for session:", sessionKey);
+          return;
+        }
+        stoppedSessionStartsRef.current.add(sessionKey);
+
         let accumulatedBreakSec = 0;
         if (typeof window !== "undefined") {
           try {
             accumulatedBreakSec = parseInt(localStorage.getItem(`roost_break_sec_${id}`) || "0", 10) || 0;
           } catch {}
         }
-        if (rawSession?.break_start) {
-          accumulatedBreakSec += Math.floor((Date.now() - new Date(rawSession.break_start).getTime()) / 1000);
-        }
-        const totalSeconds = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
-        const focusSeconds = Math.max(0, totalSeconds - accumulatedBreakSec);
+        const activeBreakStartMs = rawSession?.break_start ? new Date(rawSession.break_start).getTime() : 0;
+        const focusSeconds = calcFocusSeconds(startedAt, Date.now(), accumulatedBreakSec, activeBreakStartMs);
+        // Note: accumulatedBreakSec passed here does NOT include the active break;
+        // calcFocusSeconds handles the active break separately via activeBreakStartMs.
+        // Re-derive total break seconds for the historical record:
+        const currentBreakSec = activeBreakStartMs > 0
+          ? Math.max(0, Math.floor((Date.now() - activeBreakStartMs) / 1000))
+          : 0;
+        const totalBreakSec = accumulatedBreakSec + currentBreakSec;
         const focusHours = focusSeconds / 3600;
         const base = Number(me?.today_hours ?? 0);
 
@@ -647,11 +702,42 @@ export function LiveSessionsProvider({ children }: { children: ReactNode }) {
           started_at: new Date(startedAt).toISOString(),
           ended_at: new Date().toISOString(),
           focus_seconds: focusSeconds,
-          break_seconds: accumulatedBreakSec,
+          break_seconds: totalBreakSec,
           notes: rawSession?.notes || null,
           pause_count: pauseCount,
           session_outcome: "completed",
         };
+
+        // Clear local storage tokens immediately
+        if (typeof window !== "undefined" && id) {
+          try {
+            localStorage.setItem(`roost_last_stopped_${id}`, String(Date.now()));
+            localStorage.removeItem(`roost_session_start_${id}`);
+            localStorage.removeItem(`roost_break_sec_${id}`);
+            if (rawSession?.session_start) {
+              localStorage.removeItem(`roost_pause_count_${id}_${rawSession.session_start}`);
+              localStorage.removeItem(`roost_checkpoint_${id}_${rawSession.session_start}_sec`);
+              localStorage.removeItem(`roost_checkpoint_${id}_${rawSession.session_start}_fired`);
+            }
+          } catch {}
+        }
+
+        // Optimistically clear local live session immediately so the timer stops ticking in the UI on first click
+        setSessions((prev) =>
+          prev.map((s) =>
+            s.user_id === id
+              ? {
+                  ...s,
+                  status: "online",
+                  subject: "—",
+                  session_start: null,
+                  break_start: null,
+                  today_hours: Number((base + focusHours).toFixed(4)),
+                  notes: null,
+                }
+              : s
+          )
+        );
 
         // 1. Authoritative persistence FIRST
         await logStudySession(immutableSnapshot);
@@ -666,7 +752,7 @@ export function LiveSessionsProvider({ children }: { children: ReactNode }) {
           ended_at: immutableSnapshot.ended_at,
         });
 
-        // 3. Clear active live session state AFTER persistence confirmed
+        // 3. Sync remote live session state
         await updateMine({
           status: "online",
           subject: "—",
@@ -688,18 +774,6 @@ export function LiveSessionsProvider({ children }: { children: ReactNode }) {
           entity_type: "study_goal",
         });
 
-        if (typeof window !== "undefined" && id) {
-          try {
-            localStorage.setItem(`roost_last_stopped_${id}`, String(Date.now()));
-            localStorage.removeItem(`roost_session_start_${id}`);
-            localStorage.removeItem(`roost_break_sec_${id}`);
-            if (rawSession?.session_start) {
-              localStorage.removeItem(`roost_pause_count_${id}_${rawSession.session_start}`);
-              localStorage.removeItem(`roost_checkpoint_${id}_${rawSession.session_start}_sec`);
-              localStorage.removeItem(`roost_checkpoint_${id}_${rawSession.session_start}_fired`);
-            }
-          } catch {}
-        }
         await roostWidgetBridge.syncSession("online", "—", null, null, 0);
       } else {
         if (typeof window !== "undefined" && id) {
@@ -717,6 +791,43 @@ export function LiveSessionsProvider({ children }: { children: ReactNode }) {
       isStoppingTimerRef.current = false;
     }
   }, [me?.today_hours, session, updateMine, logStudySession, user?.id]);
+
+  // Keep stopTimerRef current so auto-finalize always calls the latest closure
+  useEffect(() => { stopTimerRef.current = stopTimer; }, [stopTimer]);
+
+  /**
+   * Check if the active session has exceeded the 6-hour focus cap and auto-finalize.
+   * Called on every foreground re-entry. stopTimer is idempotent — safe to call multiple times.
+   */
+  const checkAndAutoFinalize = useCallback(async () => {
+    const s = sessionRef.current;
+    if (!s?.session_start) return;
+    const isActive = s.status === "studying" || s.status === "paused" || s.status === "break" || s.status === "coding" || s.status === "reading";
+    if (!isActive) return;
+    const id = meIdRef.current;
+    let accBreak = 0;
+    if (id && typeof window !== "undefined") {
+      try { accBreak = parseInt(localStorage.getItem(`roost_break_sec_${id}`) || "0", 10) || 0; } catch {}
+    }
+    const activeBreakStartMs = s.break_start ? new Date(s.break_start).getTime() : 0;
+    const startMs = new Date(s.session_start).getTime();
+    if (isSessionExpired(startMs, Date.now(), accBreak, activeBreakStartMs)) {
+      console.warn("[LiveSessions] Session exceeded 6-hour focus cap — auto-finalizing");
+      await stopTimerRef.current();
+    }
+  }, []);
+
+  // On every foreground re-entry, check if an active session exceeded 6 hours
+  useEffect(() => {
+    void checkAndAutoFinalize();
+    const onFg = () => void checkAndAutoFinalize();
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") onFg(); });
+    window.addEventListener("focus", onFg);
+    return () => {
+      document.removeEventListener("visibilitychange", onFg);
+      window.removeEventListener("focus", onFg);
+    };
+  }, [checkAndAutoFinalize]);
 
   // Reactive native widget bridge synchronization
   useEffect(() => {

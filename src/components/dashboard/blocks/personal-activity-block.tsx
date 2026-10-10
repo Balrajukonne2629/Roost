@@ -7,7 +7,7 @@ import {
   Square,
   ChevronRight,
   Clock,
-  Activity,
+  Target,
   Flame,
   CheckCircle2,
   Users,
@@ -23,52 +23,19 @@ import {
 import { DashboardCard } from "../common/dashboard-card";
 import { DashboardCardSkeleton } from "../common/dashboard-skeleton";
 import { useDashboardPersonalActivity } from "../hooks/use-dashboard-personal-activity";
-import { type LiveStatus, useLiveSessions } from "@/lib/live-sessions";
 import { formatHumanHours } from "@/lib/analytics-engine";
 import { cn } from "@/lib/utils";
 
 const CATEGORY_COLORS = ["#2997FF", "#22C98A", "#F5A623", "#8B5CF6", "#06B6D4", "#EC4899", "#10B981"];
 
-const STATUS_BADGE_MAP: Record<
-  LiveStatus,
-  { label: string; badgeClass: string; dotClass: string }
-> = {
-  studying: {
-    label: "STUDYING",
-    badgeClass: "bg-status-studying/15 text-status-studying border-status-studying/20",
-    dotClass: "bg-status-studying",
-  },
-  break: {
-    label: "ON BREAK",
-    badgeClass: "bg-status-break/15 text-status-break border-status-break/20",
-    dotClass: "bg-status-break",
-  },
-  paused: {
-    label: "PAUSED",
-    badgeClass: "bg-status-break/15 text-status-break border-status-break/20",
-    dotClass: "bg-status-break",
-  },
-  coding: {
-    label: "CODING",
-    badgeClass: "bg-status-coding/15 text-status-coding border-status-coding/20",
-    dotClass: "bg-status-coding",
-  },
-  reading: {
-    label: "READING",
-    badgeClass: "bg-status-reading/15 text-status-reading border-status-reading/20",
-    dotClass: "bg-status-reading",
-  },
-  online: {
-    label: "ONLINE",
-    badgeClass: "bg-status-studying/15 text-status-studying border-status-studying/20",
-    dotClass: "bg-status-studying",
-  },
-  offline: {
-    label: "OFFLINE",
-    badgeClass: "bg-status-offline/15 text-status-offline border-status-offline/20",
-    dotClass: "bg-status-offline",
-  },
-};
+function formatHms(totalSec: number): string {
+  const s = Math.max(0, Math.floor(totalSec));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  const pad = (n: number) => n.toString().padStart(2, "0");
+  return `${pad(h)}:${pad(m)}:${pad(sec)}`;
+}
 
 function fmtDuration(seconds: number): string {
   if (seconds <= 0) return "0m";
@@ -80,26 +47,21 @@ function fmtDuration(seconds: number): string {
 
 export function PersonalActivityHero({ className }: { className?: string }) {
   const {
-    status,
     isSessionActive,
     isBreak,
     currentSubject,
-    currentSession,
+    inFlightSeconds,
     todayTotalSeconds,
-    todaySessionCount,
     startTimer,
     pauseTimer,
     resumeTimer,
     stopTimer,
   } = useDashboardPersonalActivity();
 
-  const { members, me } = useLiveSessions();
-  const online = members.filter((m) => m.online);
-
-  const statusConfig = STATUS_BADGE_MAP[status] ?? STATUS_BADGE_MAP.studying;
-
   const [idleSubject, setIdleSubject] = useState("");
   const [subjectError, setSubjectError] = useState(false);
+  const [isStopping, setIsStopping] = useState(false);
+  const isStoppingRef = useRef(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   const handleStart = async () => {
@@ -114,196 +76,187 @@ export function PersonalActivityHero({ className }: { className?: string }) {
     await startTimer(trimmed);
   };
 
-  const progressPercent = Math.min(100, Math.round((todayTotalSeconds / (4 * 3600)) * 100)); // 4h target
+  const handleStop = async () => {
+    if (isStoppingRef.current || isStopping) return;
+    isStoppingRef.current = true;
+    setIsStopping(true);
+    try {
+      await stopTimer();
+      toast.success("Session completed and saved");
+    } catch (err) {
+      console.error("[PersonalActivityHero] Stop error:", err);
+      toast.error("Failed to persist study session");
+    } finally {
+      isStoppingRef.current = false;
+      setIsStopping(false);
+    }
+  };
 
   return (
-    <DashboardCard
-      title="Personal Focus Command"
-      icon={<Activity className="w-4 h-4 text-primary" />}
-      badge={
-        isSessionActive ? (
-          <span
-            className={cn(
-              "px-2 py-0.5 rounded-full text-[10px] font-bold border flex items-center gap-1",
-              statusConfig.badgeClass
-            )}
-          >
-            <span
-              className={cn(
-                "w-1.5 h-1.5 rounded-full",
-                statusConfig.dotClass,
-                !isBreak && "animate-pulse"
-              )}
-            />
-            {statusConfig.label}
-          </span>
-        ) : null
-      }
-      action={
-        <Link
-          to="/timer"
-          className="text-xs text-primary font-medium hover:underline flex items-center gap-0.5"
-        >
-          <span>Timer</span>
-          <ChevronRight className="w-3.5 h-3.5" />
-        </Link>
-      }
-      className={cn("h-full flex flex-col justify-between", className)}
+    <section
+      className={cn(
+        "rounded-2xl bg-card border border-border/80 p-4 sm:p-5 shadow-xs flex flex-col justify-between transition-colors",
+        className
+      )}
     >
-      <div className="flex flex-col justify-between h-full space-y-4">
-        {/* Main interactive area */}
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-5 flex-1">
-          {/* Focus controls and subject info */}
-          <div className="flex-1 space-y-2.5 w-full">
-            <div>
-              <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground">
-                {isSessionActive ? currentSubject : "Ready to Focus?"}
-              </h2>
-              <p className="text-xs text-muted-foreground mt-0.5 max-w-md">
-                {isSessionActive
-                  ? currentSession?.notes || "Live focus session synchronized across devices in real time."
-                  : "Track deep work sessions, log milestones, and broadcast presence to your workspace."}
-              </p>
-            </div>
-
-            {isSessionActive ? (
-              <div className="flex items-center gap-2.5 pt-1 flex-wrap">
-                <button
-                  onClick={() => (isBreak ? resumeTimer() : pauseTimer())}
-                  className="px-3.5 py-1.5 rounded-xl bg-secondary text-secondary-foreground text-xs font-semibold hover:bg-secondary/80 transition-colors cursor-pointer flex items-center gap-1.5 shadow-xs"
-                >
-                  {isBreak ? <Play className="w-3.5 h-3.5 fill-current" /> : <Pause className="w-3.5 h-3.5" />}
-                  <span>{isBreak ? "Resume" : "Pause"}</span>
-                </button>
-                <button
-                  onClick={() => stopTimer()}
-                  className="px-3.5 py-1.5 rounded-xl bg-destructive/15 text-destructive hover:bg-destructive/25 text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 shadow-xs"
-                >
-                  <Square className="w-3.5 h-3.5 fill-current" />
-                  <span>Stop & Save</span>
-                </button>
-                <Link
-                  to="/timer"
-                  className="px-3.5 py-1.5 rounded-xl bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary/90 transition-colors flex items-center gap-1.5 shadow-xs"
-                >
-                  <span>Focus Room</span>
-                  <ChevronRight className="w-3.5 h-3.5" />
-                </Link>
-              </div>
-            ) : (
-              <div className="space-y-1.5 pt-1 max-w-md">
-                <div className="flex items-center gap-2">
-                  <input
-                    ref={inputRef}
-                    type="text"
-                    placeholder="Subject or task (e.g. Algorithms, GATE Prep)"
-                    value={idleSubject}
-                    onChange={(e) => {
-                      setIdleSubject(e.target.value);
-                      if (subjectError && e.target.value.trim()) setSubjectError(false);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") handleStart();
-                    }}
-                    className={cn(
-                      "flex-1 h-9 px-3 rounded-xl border bg-background text-xs text-foreground placeholder:text-muted-foreground focus:outline-none transition-all",
-                      subjectError
-                        ? "border-destructive ring-2 ring-destructive/25"
-                        : "border-border focus:ring-1 focus:ring-primary"
-                    )}
-                  />
-                  <button
-                    onClick={handleStart}
-                    className="h-9 px-4 rounded-xl bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary/90 transition-colors shrink-0 flex items-center gap-1.5 cursor-pointer shadow-xs active:scale-95"
-                  >
-                    <Play className="w-3.5 h-3.5 fill-current" />
-                    <span>Start Focus</span>
-                  </button>
-                </div>
-                {subjectError && (
-                  <p className="text-[11px] font-medium text-destructive ml-1">
-                    Please enter a subject name first
-                  </p>
-                )}
-              </div>
-            )}
-          </div>
-
-          {/* Right Circular Gauge */}
-          <div className="relative w-24 h-24 sm:w-26 sm:h-26 shrink-0 flex items-center justify-center self-center sm:self-auto">
-            <svg className="w-full h-full -rotate-90" viewBox="0 0 100 100">
-              <circle
-                cx="50"
-                cy="50"
-                r="40"
-                className="stroke-muted/50"
-                strokeWidth="7"
-                fill="transparent"
-              />
-              <circle
-                cx="50"
-                cy="50"
-                r="40"
-                stroke="#2997FF"
-                strokeWidth="7"
-                strokeDasharray={251.32}
-                strokeDashoffset={251.32 - (251.32 * progressPercent) / 100}
-                strokeLinecap="round"
-                fill="transparent"
-                className="transition-all duration-700 ease-out"
-              />
-            </svg>
-            <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-foreground/70">TODAY</span>
-              <span className="text-sm sm:text-base font-bold font-mono tracking-tight text-foreground">
-                {formatHumanHours(todayTotalSeconds / 3600)}
-              </span>
-              <span className="text-[10px] text-foreground/75 font-mono font-semibold">{progressPercent}%</span>
-            </div>
-          </div>
+      {/* ─── 1. 3-ZONE HEADER ─── */}
+      <div className="flex items-center justify-between gap-2 border-b border-border/50 pb-3">
+        {/* Left: Focus brand */}
+        <div className="flex items-center gap-1.5 font-semibold text-foreground text-sm shrink-0">
+          <Target className="w-4 h-4 text-primary shrink-0" />
+          <span>Focus</span>
         </div>
 
-        {/* Folded Inline Stat Strip (Single Row, high legibility Tier 2) */}
-        <div className="pt-3 border-t border-border/60 grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3 text-xs">
-          {/* Focus Today */}
-          <div className="flex items-center gap-1.5 min-w-0">
-            <Clock className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-            <div className="min-w-0 truncate">
-              <span className="text-[11px] uppercase font-semibold text-foreground/70 mr-1">Focus:</span>
-              <span className="font-mono font-bold text-foreground tabular-nums text-xs">{fmtDuration(todayTotalSeconds)}</span>
-              <span className="text-emerald-500 text-[11px] font-semibold ml-1">({progressPercent}%)</span>
-            </div>
-          </div>
+        {/* Center: Today total focus */}
+        <div className="text-xs text-muted-foreground truncate text-center flex-1 px-1">
+          Today · <span className="font-medium text-foreground">{fmtDuration(todayTotalSeconds)}</span>
+        </div>
 
-          {/* Study Streak */}
-          <div className="flex items-center gap-1.5 min-w-0">
-            <Flame className="w-3.5 h-3.5 text-amber-500 fill-amber-500/20 shrink-0" />
-            <div className="min-w-0 truncate">
-              <span className="text-[11px] uppercase font-semibold text-foreground/70 mr-1">Streak:</span>
-              <span className="font-mono font-bold text-foreground tabular-nums text-xs">{me?.streak || 12}d</span>
-            </div>
-          </div>
-
-          {/* Sessions Today */}
-          <div className="flex items-center gap-1.5 min-w-0">
-            <CheckCircle2 className="w-3.5 h-3.5 text-primary shrink-0" />
-            <div className="min-w-0 truncate">
-              <span className="text-[11px] uppercase font-semibold text-foreground/70 mr-1">Sessions:</span>
-              <span className="font-mono font-bold text-foreground tabular-nums text-xs">{todaySessionCount}</span>
-            </div>
-          </div>
-
-          {/* Team Online */}
-          <div className="flex items-center gap-1.5 min-w-0">
-            <Users className="w-3.5 h-3.5 text-sky-500 shrink-0" />
-            <div className="min-w-0 truncate">
-              <span className="text-[11px] uppercase font-semibold text-foreground/70 mr-1">Team:</span>
-              <span className="font-mono font-bold text-foreground tabular-nums text-xs">{online.length}/{members.length || 1} online</span>
-            </div>
-          </div>
+        {/* Right: Live / Paused / Ready badge */}
+        <div className="shrink-0">
+          {isSessionActive ? (
+            isBreak ? (
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold border bg-status-break/10 text-status-break border-status-break/20 flex items-center gap-1">
+                <Pause className="w-2.5 h-2.5 fill-current" />
+                PAUSED
+              </span>
+            ) : (
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold border bg-status-studying/10 text-status-studying border-status-studying/20 flex items-center gap-1">
+                <span className="w-1.5 h-1.5 rounded-full bg-status-studying animate-pulse" />
+                LIVE
+              </span>
+            )
+          ) : (
+            <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold border bg-muted/50 text-muted-foreground border-border/50">
+              READY
+            </span>
+          )}
         </div>
       </div>
-    </DashboardCard>
+
+      {/* ─── 2. CARD BODY (ACTIVE vs IDLE) ─── */}
+      {isSessionActive ? (
+        <div className="space-y-4 pt-3 sm:pt-4">
+          {/* Subject */}
+          <div>
+            <h2 className="text-lg sm:text-xl font-bold tracking-tight text-foreground truncate">
+              {currentSubject}
+            </h2>
+          </div>
+
+          {/* Active Timer Display */}
+          <div className="space-y-0.5">
+            <div className="font-mono text-3xl sm:text-4xl font-bold tracking-tight text-foreground tabular-nums">
+              {formatHms(inFlightSeconds)}
+            </div>
+            <div className="text-xs text-muted-foreground font-medium">
+              {isBreak ? "Session paused" : "Current session"}
+            </div>
+          </div>
+
+          {/* Controls on ONE compact row */}
+          <div className="flex items-center gap-2 pt-1">
+            <button
+              onClick={() => (isBreak ? resumeTimer() : pauseTimer())}
+              className={cn(
+                "flex-1 h-10 px-4 rounded-xl font-semibold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer shadow-xs active:scale-[0.98]",
+                isBreak
+                  ? "bg-primary text-primary-foreground hover:bg-primary/90"
+                  : "bg-secondary text-secondary-foreground hover:bg-secondary/80 border border-border/40"
+              )}
+            >
+              {isBreak ? (
+                <>
+                  <Play className="w-3.5 h-3.5 fill-current" />
+                  <span>Resume</span>
+                </>
+              ) : (
+                <>
+                  <Pause className="w-3.5 h-3.5" />
+                  <span>Pause</span>
+                </>
+              )}
+            </button>
+
+            <button
+              onClick={handleStop}
+              disabled={isStopping}
+              className="h-10 px-4 rounded-xl font-semibold text-xs bg-destructive/10 text-destructive border border-destructive/20 hover:bg-destructive/20 transition-all cursor-pointer flex items-center justify-center gap-1.5 shadow-xs disabled:opacity-50 disabled:cursor-not-allowed active:scale-[0.98] shrink-0"
+            >
+              <Square className="w-3.5 h-3.5 fill-current" />
+              <span>{isStopping ? "Saving…" : "Stop"}</span>
+            </button>
+          </div>
+
+          {/* Open Timer Navigation Link */}
+          <div className="flex justify-end pt-1">
+            <Link
+              to="/timer"
+              className="text-xs text-muted-foreground hover:text-foreground font-medium flex items-center gap-1 transition-colors py-0.5"
+            >
+              <span>Open timer</span>
+              <ChevronRight className="w-3.5 h-3.5" />
+            </Link>
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-3.5 pt-3 sm:pt-4">
+          <div className="space-y-1.5">
+            <label className="text-xs sm:text-sm font-semibold text-foreground block">
+              What are you focusing on?
+            </label>
+            <div className="relative">
+              <input
+                ref={inputRef}
+                type="text"
+                placeholder="e.g. Operating Systems, DSA, GATE Prep…"
+                value={idleSubject}
+                onChange={(e) => {
+                  setIdleSubject(e.target.value);
+                  if (subjectError && e.target.value.trim()) setSubjectError(false);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") handleStart();
+                }}
+                className={cn(
+                  "w-full h-10 px-3 rounded-xl border bg-background text-xs sm:text-sm text-foreground placeholder:text-muted-foreground focus:outline-none transition-all shadow-xs",
+                  subjectError
+                    ? "border-destructive ring-2 ring-destructive/25"
+                    : "border-border focus:ring-1 focus:ring-primary"
+                )}
+              />
+            </div>
+            {subjectError && (
+              <p className="text-[11px] font-medium text-destructive ml-1">
+                Please enter a subject name first
+              </p>
+            )}
+          </div>
+
+          {/* Start Button */}
+          <div>
+            <button
+              onClick={handleStart}
+              className="w-full h-10 rounded-xl bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary/90 transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-xs active:scale-[0.98]"
+            >
+              <Play className="w-3.5 h-3.5 fill-current" />
+              <span>Start focus</span>
+            </button>
+          </div>
+
+          {/* Open Timer Navigation Link */}
+          <div className="flex justify-end pt-1">
+            <Link
+              to="/timer"
+              className="text-xs text-muted-foreground hover:text-foreground font-medium flex items-center gap-1 transition-colors py-0.5"
+            >
+              <span>Open timer</span>
+              <ChevronRight className="w-3.5 h-3.5" />
+            </Link>
+          </div>
+        </div>
+      )}
+    </section>
   );
 }
 

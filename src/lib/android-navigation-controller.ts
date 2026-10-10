@@ -18,6 +18,8 @@
 import { useEffect, useRef } from "react";
 import { useRouter, useRouterState } from "@tanstack/react-router";
 import { toast } from "sonner";
+import { Capacitor } from "@capacitor/core";
+import { App, type PluginListenerHandle } from "@capacitor/app";
 
 export function parseDeepLinkPath(urlStr: string): string | null {
   if (!urlStr) return null;
@@ -51,30 +53,38 @@ export function useAndroidNavigationController(
   routerRef.current = router;
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (typeof window === "undefined" || !Capacitor.isNativePlatform()) return;
 
-    const capacitor = (window as any).Capacitor;
-    if (!capacitor?.isNativePlatform?.()) return;
-
-    const pluginApp = capacitor.Plugins?.App;
-    if (!pluginApp) return;
+    let urlHandle: PluginListenerHandle | null = null;
+    let backHandle: PluginListenerHandle | null = null;
+    let isMounted = true;
 
     // 1. Cold start launch URL
-    pluginApp.getLaunchUrl?.().then((launchData: { url?: string } | null) => {
-      if (launchData?.url) {
-        const dest = parseDeepLinkPath(launchData.url);
-        if (dest && dest !== "/") routerRef.current.navigate({ to: dest as any });
-      }
-    }).catch(() => {});
+    App.getLaunchUrl()
+      .then((launchData) => {
+        if (isMounted && launchData?.url) {
+          const dest = parseDeepLinkPath(launchData.url);
+          if (dest && dest !== "/") routerRef.current.navigate({ to: dest as any });
+        }
+      })
+      .catch(() => {});
 
     // 2. Warm start app URL open
-    const urlPromise = pluginApp.addListener?.("appUrlOpen", (event: { url: string }) => {
+    App.addListener("appUrlOpen", (event) => {
       const dest = parseDeepLinkPath(event.url);
       if (dest) routerRef.current.navigate({ to: dest as any });
-    });
+    })
+      .then((handle) => {
+        if (isMounted) {
+          urlHandle = handle;
+        } else {
+          void handle.remove();
+        }
+      })
+      .catch(() => {});
 
     // 3. Back button navigation
-    const backPromise = pluginApp.addListener?.("backButton", () => {
+    App.addListener("backButton", () => {
       // Priority 1: Close topmost modal / dialog / sheet
       const overlay = document.querySelector(
         '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]'
@@ -103,17 +113,25 @@ export function useAndroidNavigationController(
       // Priority 4: Double-back exit on Dashboard
       const now = Date.now();
       if (now - lastBackPressRef.current < 2000) {
-        pluginApp.exitApp?.();
+        void App.exitApp();
       } else {
         lastBackPressRef.current = now;
         toast("Press back again to exit");
       }
-    });
+    })
+      .then((handle) => {
+        if (isMounted) {
+          backHandle = handle;
+        } else {
+          void handle.remove();
+        }
+      })
+      .catch(() => {});
 
     return () => {
-      urlPromise?.then((h: any) => h?.remove?.());
-      backPromise?.then((h: any) => h?.remove?.());
+      isMounted = false;
+      if (urlHandle) void urlHandle.remove();
+      if (backHandle) void backHandle.remove();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 }

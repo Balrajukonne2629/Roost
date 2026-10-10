@@ -80,6 +80,24 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/roost_today_widget_info" />
         </receiver>
+
+        <!-- Roost Current Session Widget Receiver -->
+        <receiver
+            android:name=".widget.RoostCurrentSessionWidgetReceiver"
+            android:exported="true"
+            android:label="Roost Current Session">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/roost_current_session_widget_info" />
+        </receiver>
+
+        <!-- Roost Widget Background Minute-Tick Receiver -->
+        <receiver
+            android:name=".widget.RoostWidgetTimerReceiver"
+            android:exported="false" />
     </application>
 
     <!-- Permissions -->

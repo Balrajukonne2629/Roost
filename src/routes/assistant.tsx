@@ -491,18 +491,12 @@ function AssistantPage() {
 
   return (
     <div className="flex flex-col h-[calc(100vh-3rem)]">
-      <div className="px-4 lg:px-6 py-3 border-b flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-        <div>
-          <div className="text-[11px] uppercase tracking-wider text-muted-foreground flex items-center gap-1">
-            <Zap className="w-3 h-3 text-amber-500" /> Deterministic Analytics
-          </div>
-          <h1 className="text-lg font-semibold tracking-tight mt-0.5 flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-primary" /> Hive Intelligence
-          </h1>
-        </div>
-        <div className="text-[11.5px] sm:text-[12px] text-muted-foreground bg-muted/40 px-2.5 py-1 rounded-md border border-border/50 self-start sm:self-auto shrink-0">
-          Zero LLM Token Cost · 100% Fact Grounded
-        </div>
+      {/* Minimal Top Identity */}
+      <div className="px-4 py-2 border-b flex items-center justify-center">
+        <h1 className="text-xs sm:text-[13px] font-semibold tracking-tight flex items-center gap-1.5 text-foreground">
+          <Sparkles className="w-3.5 h-3.5 text-primary" />
+          <span>Hive Intelligence</span>
+        </h1>
       </div>
 
       <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 lg:px-6 py-4">
@@ -585,6 +579,12 @@ function AssistantPage() {
             <Send className="w-3.5 h-3.5" />
             Ask
           </Button>
+        </div>
+
+        {/* Subtle Trust / Identity Note */}
+        <div className="text-[11px] text-muted-foreground text-center pt-0.5 flex items-center justify-center gap-1">
+          <Zap className="w-3 h-3 text-amber-500 shrink-0" />
+          <span>Deterministic · Based on your Roost data</span>
         </div>
       </div>
     </div>

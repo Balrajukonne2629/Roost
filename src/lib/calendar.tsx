@@ -93,6 +93,63 @@ const EvCtx = createContext<Ctx | null>(null);
 const startOfDay = (d: Date) => { const x = new Date(d); x.setHours(0,0,0,0); return x; };
 const endOfDay = (d: Date) => { const x = new Date(d); x.setHours(23,59,59,999); return x; };
 
+function normalizeEventRow(raw: any): CalendarEvent {
+  const attachments = Array.isArray(raw.attachments) ? raw.attachments : [];
+  const recurrenceMeta = attachments.find((a: any) => a && typeof a === "object" && a._recurrence)?._recurrence;
+  const cleanAttachments = attachments.filter((a: any) => !(a && typeof a === "object" && a._recurrence));
+
+  return {
+    ...raw,
+    attachments: cleanAttachments,
+    recurrence_rule: raw.recurrence_rule ?? recurrenceMeta?.rule ?? null,
+    recurrence_interval: raw.recurrence_interval ?? recurrenceMeta?.interval ?? 1,
+    recurrence_days: raw.recurrence_days ?? recurrenceMeta?.days ?? [],
+    recurrence_end_date: raw.recurrence_end_date ?? recurrenceMeta?.end_date ?? null,
+    recurrence_count: raw.recurrence_count ?? recurrenceMeta?.count ?? null,
+    recurrence_exceptions: raw.recurrence_exceptions ?? recurrenceMeta?.exceptions ?? [],
+  };
+}
+
+function toDbPayload(e: Partial<CalendarEvent>) {
+  const baseAttachments = Array.isArray(e.attachments) ? e.attachments : [];
+  const hasRecurrence = !!e.recurrence_rule;
+  const attachments = hasRecurrence
+    ? [
+        ...baseAttachments.filter((a: any) => !(a && typeof a === "object" && a._recurrence)),
+        {
+          _recurrence: {
+            rule: e.recurrence_rule ?? null,
+            interval: e.recurrence_interval ?? 1,
+            days: e.recurrence_days ?? [],
+            end_date: e.recurrence_end_date ?? null,
+            count: e.recurrence_count ?? null,
+            exceptions: e.recurrence_exceptions ?? [],
+          },
+        },
+      ]
+    : baseAttachments.filter((a: any) => !(a && typeof a === "object" && a._recurrence));
+
+  const payload: Record<string, unknown> = {
+    title: e.title,
+    event_type: e.event_type,
+    starts_at: e.starts_at,
+    ends_at: e.ends_at ?? null,
+    color: e.color ?? "#3b82f6",
+    visibility: e.visibility ?? "private",
+    description: e.description ?? null,
+    subject: e.subject ?? null,
+    location: e.location ?? null,
+    reminder_minutes: e.reminder_minutes ?? null,
+    attachments,
+  };
+
+  if (e.creator_id) payload.creator_id = e.creator_id;
+  if (e.created_at) payload.created_at = e.created_at;
+  if (e.updated_at) payload.updated_at = e.updated_at;
+
+  return payload;
+}
+
 export function CalendarProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
   const [events, setEvents] = useState<CalendarEvent[]>([]);
@@ -110,11 +167,15 @@ export function CalendarProvider({ children }: { children: ReactNode }) {
 
         // Merge remote and offline calendar events (Last Modified Wins / deduplication)
         const eventMap = new Map<string, CalendarEvent>();
-        (remoteEvents as unknown as CalendarEvent[]).forEach((e) => eventMap.set(e.id, e));
+        remoteEvents.forEach((e) => {
+          const norm = normalizeEventRow(e);
+          eventMap.set(norm.id, norm);
+        });
         offlineEvents.forEach((e) => {
-          const existing = eventMap.get(e.id);
-          if (!existing || new Date(e.updated_at) > new Date(existing.updated_at)) {
-            eventMap.set(e.id, e);
+          const norm = normalizeEventRow(e);
+          const existing = eventMap.get(norm.id);
+          if (!existing || new Date(norm.updated_at) > new Date(existing.updated_at)) {
+            eventMap.set(norm.id, norm);
           }
         });
 
@@ -127,7 +188,7 @@ export function CalendarProvider({ children }: { children: ReactNode }) {
         console.error("Failed to load calendar events:", err);
         const offline = getOfflineCalendarEvents();
         if (!cancelled) {
-          setEvents(offline.sort((a, b) => a.starts_at.localeCompare(b.starts_at)));
+          setEvents(offline.map(normalizeEventRow).sort((a, b) => a.starts_at.localeCompare(b.starts_at)));
           setReady(true);
         }
       }
@@ -143,7 +204,7 @@ export function CalendarProvider({ children }: { children: ReactNode }) {
             if (old.visibility === "shared" && old.creator_id !== user.id) toast(`Event removed: ${old.title ?? ""}`);
             return prev.filter((e) => e.id !== old.id);
           }
-          const row = payload.new as CalendarEvent;
+          const row = normalizeEventRow(payload.new);
           const idx = prev.findIndex((e) => e.id === row.id);
           if (idx === -1) {
             if (payload.eventType === "INSERT" && row.visibility === "shared" && row.creator_id !== user.id) {
@@ -167,7 +228,8 @@ export function CalendarProvider({ children }: { children: ReactNode }) {
     if (!user) { toast.error("Sign in required"); return null; }
     const nowIso = new Date().toISOString();
 
-    const payload = {
+    const fullEvent: CalendarEvent = {
+      id: `local-event-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`,
       creator_id: user.id,
       title: e.title,
       description: e.description ?? null,
@@ -179,7 +241,7 @@ export function CalendarProvider({ children }: { children: ReactNode }) {
       location: e.location ?? null,
       reminder_minutes: e.reminder_minutes ?? null,
       visibility: e.visibility,
-      attachments: (e.attachments ?? []) as unknown,
+      attachments: (e.attachments ?? []) as EventAttachment[],
       recurrence_rule: e.recurrence_rule ?? null,
       recurrence_interval: e.recurrence_interval ?? 1,
       recurrence_days: e.recurrence_days ?? [],
@@ -190,10 +252,20 @@ export function CalendarProvider({ children }: { children: ReactNode }) {
       updated_at: nowIso,
     };
 
+    const dbPayload = toDbPayload(fullEvent);
+
     if (networkStatusService.isOnline) {
       try {
-        const created = await calendarEventsRepository.create(payload as never);
-        const eventObj = created as unknown as CalendarEvent;
+        const created = await calendarEventsRepository.create(dbPayload as never);
+        const eventObj = normalizeEventRow(created);
+        // Preserve client-provided recurrence in memory if returned row lacked unpacked recurrence
+        if (fullEvent.recurrence_rule && !eventObj.recurrence_rule) {
+          eventObj.recurrence_rule = fullEvent.recurrence_rule;
+          eventObj.recurrence_interval = fullEvent.recurrence_interval;
+          eventObj.recurrence_days = fullEvent.recurrence_days;
+          eventObj.recurrence_end_date = fullEvent.recurrence_end_date;
+          eventObj.recurrence_count = fullEvent.recurrence_count;
+        }
         setEvents((prev) => [...prev.filter((x) => x.id !== eventObj.id), eventObj].sort((a, b) => a.starts_at.localeCompare(b.starts_at)));
 
         if (eventObj.reminder_minutes != null && eventObj.starts_at) {
@@ -211,18 +283,11 @@ export function CalendarProvider({ children }: { children: ReactNode }) {
       }
     } else {
       // Offline mode: save locally & queue create operation
-      const localId = `local-event-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`;
-      const localEvent: CalendarEvent = {
-        id: localId,
-        ...(payload as any),
-        attachments: (e.attachments ?? []) as EventAttachment[],
-      };
-
-      saveOfflineCalendarEvent(localEvent);
-      syncQueueManager.enqueue("calendar_event", "create", payload as Record<string, unknown>);
-      setEvents((prev) => [...prev, localEvent].sort((a, b) => a.starts_at.localeCompare(b.starts_at)));
+      saveOfflineCalendarEvent(fullEvent);
+      syncQueueManager.enqueue("calendar_event", "create", dbPayload as Record<string, unknown>);
+      setEvents((prev) => [...prev, fullEvent].sort((a, b) => a.starts_at.localeCompare(b.starts_at)));
       toast.info("Calendar event saved offline");
-      return localEvent;
+      return fullEvent;
     }
   }, [user]);
 
@@ -239,9 +304,11 @@ export function CalendarProvider({ children }: { children: ReactNode }) {
         .sort((a, b) => a.starts_at.localeCompare(b.starts_at))
     );
 
+    const dbPayload = toDbPayload(updatedPatch);
+
     if (networkStatusService.isOnline) {
       try {
-        await calendarEventsRepository.update(id, updatedPatch as never);
+        await calendarEventsRepository.update(id, dbPayload as never);
       } catch (error) {
         toast.error(error instanceof Error ? error.message : "Failed to update event");
       }
@@ -252,7 +319,7 @@ export function CalendarProvider({ children }: { children: ReactNode }) {
         const updatedEvent = { ...existing, ...updatedPatch };
         saveOfflineCalendarEvent(updatedEvent);
       }
-      syncQueueManager.enqueue("calendar_event", "update", { id, ...updatedPatch } as Record<string, unknown>);
+      syncQueueManager.enqueue("calendar_event", "update", { id, ...dbPayload } as Record<string, unknown>);
     }
   }, [events]);
 
