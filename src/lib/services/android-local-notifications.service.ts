@@ -53,6 +53,7 @@ export const ANDROID_CHANNELS = {
 
 const ALLOWED_ROUTES = new Set([
   "/",
+  "/work",
   "/tasks",
   "/calendar",
   "/timer",
@@ -105,12 +106,12 @@ export function getChannelIdForType(type: string): string {
 
 export function getDeepLinkPathForType(entityType?: string | null, type?: string): string {
   let target = "/notifications";
-  if (entityType === "task" || type?.startsWith("task")) target = "/tasks";
+  if (entityType === "task" || type?.startsWith("task")) target = "/work";
   else if (entityType === "calendar" || type?.startsWith("calendar")) target = "/calendar";
   else if (entityType === "study_goal" || type?.startsWith("study") || type === "study_checkpoint") target = "/timer";
   else if (entityType === "vault_item" || type?.startsWith("resource")) target = "/vault";
   else if (type === "workspace_announcement") target = "/announcements";
-  else if (type?.startsWith("team")) target = "/team";
+  else if (type?.startsWith("team") || type?.startsWith("activity")) target = "/team";
   else if (type?.startsWith("achievement")) target = "/analytics";
 
   return sanitizeAndValidateDeepLink(target);

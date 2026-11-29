@@ -18,8 +18,8 @@
 import { useEffect, useRef } from "react";
 import { useRouter, useRouterState } from "@tanstack/react-router";
 import { toast } from "sonner";
-import { Capacitor } from "@capacitor/core";
-import { App, type PluginListenerHandle } from "@capacitor/app";
+import { Capacitor, type PluginListenerHandle } from "@capacitor/core";
+import { App } from "@capacitor/app";
 
 export function parseDeepLinkPath(urlStr: string): string | null {
   if (!urlStr) return null;
@@ -36,7 +36,7 @@ export function parseDeepLinkPath(urlStr: string): string | null {
 
 export function useAndroidNavigationController(
   mobileOpen: boolean,
-  setMobileOpen: (open: boolean) => void
+  setMobileOpen: (open: boolean) => void,
 ) {
   const router = useRouter();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
@@ -64,7 +64,7 @@ export function useAndroidNavigationController(
       .then((launchData) => {
         if (isMounted && launchData?.url) {
           const dest = parseDeepLinkPath(launchData.url);
-          if (dest && dest !== "/") routerRef.current.navigate({ to: dest as any });
+          if (dest && dest !== "/") routerRef.current.navigate({ to: dest as never });
         }
       })
       .catch(() => {});
@@ -72,7 +72,7 @@ export function useAndroidNavigationController(
     // 2. Warm start app URL open
     App.addListener("appUrlOpen", (event) => {
       const dest = parseDeepLinkPath(event.url);
-      if (dest) routerRef.current.navigate({ to: dest as any });
+      if (dest) routerRef.current.navigate({ to: dest as never });
     })
       .then((handle) => {
         if (isMounted) {
@@ -87,11 +87,11 @@ export function useAndroidNavigationController(
     App.addListener("backButton", () => {
       // Priority 1: Close topmost modal / dialog / sheet
       const overlay = document.querySelector(
-        '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]'
+        '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]',
       );
       if (overlay) {
         document.dispatchEvent(
-          new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })
+          new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
         );
         return;
       }
@@ -106,7 +106,11 @@ export function useAndroidNavigationController(
       const currentPath = pathnameRef.current;
       const r = routerRef.current;
       if (currentPath !== "/" && currentPath !== "/dashboard") {
-        try { r.history.back(); } catch { r.navigate({ to: "/" as any }); }
+        try {
+          r.history.back();
+        } catch {
+          r.navigate({ to: "/" });
+        }
         return;
       }
 

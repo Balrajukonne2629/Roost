@@ -31,9 +31,28 @@ interface ProjectsCtx {
 
 const Ctx = createContext<ProjectsCtx | null>(null);
 
+const CACHE_KEY = "roost_cached_projects";
+
+function getCachedProjects(): Project[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(CACHE_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveCachedProjects(items: Project[]): void {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(CACHE_KEY, JSON.stringify(items));
+  } catch {}
+}
+
 export function ProjectsProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
-  const [projects, setProjects] = useState<Project[]>([]);
+  const [projects, setProjects] = useState<Project[]>(() => getCachedProjects());
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
@@ -57,7 +76,9 @@ export function ProjectsProvider({ children }: { children: ReactNode }) {
         if (isTableMissing) {
           console.warn("Supabase 'projects' table unmigrated/not found. Falling back to offline/empty state.");
           if (!cancelled) {
-            setProjects([]);
+            // Preserve locally created projects instead of blanking out
+            const cached = getCachedProjects();
+            setProjects(cached);
             setReady(true);
           }
         } else {
@@ -66,7 +87,9 @@ export function ProjectsProvider({ children }: { children: ReactNode }) {
         return;
       }
       if (!cancelled && data) {
-        setProjects(data as unknown as Project[]);
+        const remote = data as unknown as Project[];
+        setProjects(remote);
+        saveCachedProjects(remote);
         setReady(true);
       }
     })();
@@ -77,18 +100,23 @@ export function ProjectsProvider({ children }: { children: ReactNode }) {
         setProjects((prev) => {
           if (payload.eventType === "DELETE") {
             const old = payload.old as Project;
-            return prev.filter((p) => p.id !== old.id);
+            const next = prev.filter((p) => p.id !== old.id);
+            saveCachedProjects(next);
+            return next;
           }
           const row = payload.new as Project;
           const idx = prev.findIndex((p) => p.id === row.id);
+          let next: Project[];
           if (idx === -1) {
             if (payload.eventType === "INSERT" && row.created_by !== user.id) {
               toast(`New group project: ${row.title}`);
             }
-            return [row, ...prev];
+            next = [row, ...prev];
+          } else {
+            next = prev.slice();
+            next[idx] = row;
           }
-          const next = prev.slice();
-          next[idx] = row;
+          saveCachedProjects(next);
           return next;
         });
       })
@@ -112,23 +140,72 @@ export function ProjectsProvider({ children }: { children: ReactNode }) {
       due_date: p.due_date ?? null,
       members: p.members ?? [],
     };
-    const { data, error } = await supabase.from("projects").insert(payload as never).select().single();
-    if (error) {
-      toast.error(error.message);
-      return null;
+    try {
+      const { data, error } = await supabase.from("projects").insert(payload as never).select().single();
+      if (error) {
+        // Table unmigrated or network down -> fallback to local creation
+        const localProject: Project = {
+          id: `local-project-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`,
+          ...payload,
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        };
+        setProjects((prev) => {
+          const next = [localProject, ...prev];
+          saveCachedProjects(next);
+          return next;
+        });
+        toast.info("Project saved locally (unmigrated table)");
+        return localProject;
+      }
+      const remote = data as unknown as Project;
+      setProjects((prev) => {
+        const next = [remote, ...prev.filter((x) => x.id !== remote.id)];
+        saveCachedProjects(next);
+        return next;
+      });
+      return remote;
+    } catch {
+      const localProject: Project = {
+        id: `local-project-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`,
+        ...payload,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      };
+      setProjects((prev) => {
+        const next = [localProject, ...prev];
+        saveCachedProjects(next);
+        return next;
+      });
+      return localProject;
     }
-    return data as unknown as Project;
   }, [user]);
 
   const updateProject: ProjectsCtx["updateProject"] = useCallback(async (id, patch) => {
-    const { error } = await supabase.from("projects").update(patch as never).eq("id", id);
-    if (error) toast.error(error.message);
+    setProjects((prev) => {
+      const idx = prev.findIndex((p) => p.id === id);
+      if (idx === -1) return prev;
+      const next = prev.slice();
+      next[idx] = { ...next[idx], ...patch, updated_at: new Date().toISOString() };
+      saveCachedProjects(next);
+      return next;
+    });
+    try {
+      const { error } = await supabase.from("projects").update(patch as never).eq("id", id);
+      if (error && !error.message?.includes("does not exist")) toast.error(error.message);
+    } catch {}
   }, []);
 
   const deleteProject: ProjectsCtx["deleteProject"] = useCallback(async (id) => {
-    setProjects((prev) => prev.filter((p) => p.id !== id));
-    const { error } = await supabase.from("projects").delete().eq("id", id);
-    if (error) toast.error(error.message);
+    setProjects((prev) => {
+      const next = prev.filter((p) => p.id !== id);
+      saveCachedProjects(next);
+      return next;
+    });
+    try {
+      const { error } = await supabase.from("projects").delete().eq("id", id);
+      if (error && !error.message?.includes("does not exist")) toast.error(error.message);
+    } catch {}
   }, []);
 
   const value = useMemo<ProjectsCtx>(() => ({

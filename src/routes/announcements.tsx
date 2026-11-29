@@ -51,7 +51,7 @@ interface Announcement {
   updated_at: string;
 }
 
-function AnnouncementsPage() {
+export function AnnouncementsPage() {
   const { user } = useAuth();
   const [rows, setRows] = useState<Announcement[]>([]);
   const [profiles, setProfiles] = useState<Record<string, Profile>>({});

@@ -48,7 +48,7 @@ class DeterministicRemindersService {
             extra: {
               entity_type: "task",
               entity_id: task.id,
-              deepLink: "/tasks",
+              deepLink: "/work",
             },
           },
         ],

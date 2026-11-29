@@ -57,6 +57,7 @@ data class FocusWidgetSnapshot(
 
 object RoostWidgetStore {
     private const val PREFS_NAME = "roost_widget_preferences"
+    private const val MAX_FOCUS_SECONDS = 21_600L // 6-hour cap, mirrors session-lifecycle.ts
 
     // Centralized Action State Lock
     private val currentActionLock = java.util.concurrent.atomic.AtomicReference<WidgetActionState?>(null)
@@ -95,6 +96,7 @@ object RoostWidgetStore {
     private const val KEY_ACCUMULATED_BREAK_SEC = "accumulated_break_sec"
     private const val KEY_ACTIVITY_ID = "activity_id"
     private const val KEY_SUGGESTED_SUBJECTS = "suggested_subjects"
+    private const val KEY_PENDING_FINALIZED_SESSION = "pending_finalized_session"
 
     // Analytics Keys
     private const val KEY_TODAY_FOCUS_SECONDS = "today_focus_seconds"
@@ -203,6 +205,12 @@ object RoostWidgetStore {
         }
     }
 
+    fun getPendingFinalizedSession(context: Context): String? = getPrefs(context).getString(KEY_PENDING_FINALIZED_SESSION, null)
+
+    fun clearPendingFinalizedSession(context: Context) {
+        getPrefs(context).edit().remove(KEY_PENDING_FINALIZED_SESSION).apply()
+    }
+
     // --- Consolidated Fast Snapshot Reader (Zero Redundant Disk Reads) ---
     fun getFocusWidgetSnapshot(context: Context): FocusWidgetSnapshot {
         val prefs = getPrefs(context)
@@ -241,7 +249,7 @@ object RoostWidgetStore {
                     if (bMs > 0L) bMs else nowMs
                 } else nowMs
                 val net = (effectiveBreakTime - startMs) - accumulatedBreakMs
-                maxOf(0L, net / 1000L)
+                minOf(MAX_FOCUS_SECONDS, maxOf(0L, net / 1000L))
             } else 0L
         } else 0L
 
@@ -275,11 +283,11 @@ object RoostWidgetStore {
             val effectiveBreakTime = if (breakMs > 0L) breakMs else nowMs
             val totalElapsed = effectiveBreakTime - startMs
             val net = totalElapsed - accumulatedBreakMs
-            maxOf(0L, net / 1000L)
+            minOf(MAX_FOCUS_SECONDS, maxOf(0L, net / 1000L))
         } else {
             val totalElapsed = nowMs - startMs
             val net = totalElapsed - accumulatedBreakMs
-            maxOf(0L, net / 1000L)
+            minOf(MAX_FOCUS_SECONDS, maxOf(0L, net / 1000L))
         }
     }
 
@@ -299,6 +307,22 @@ object RoostWidgetStore {
             "${h}h ${m}m"
         } else {
             "${m}m"
+        }
+    }
+
+    fun formatSubjectAbbreviation(name: String?): String {
+        if (name.isNullOrBlank() || name == "—" || name.equals("Study Session", ignoreCase = true)) {
+            return "ROOST"
+        }
+        val clean = name.trim()
+        if (clean.length <= 4) {
+            return clean.uppercase()
+        }
+        val words = clean.split(Regex("[\\s_\\-]+")).filter { it.isNotBlank() }
+        return if (words.size > 1) {
+            words.take(4).map { it.first().uppercaseChar() }.joinToString("")
+        } else {
+            clean.take(4).uppercase()
         }
     }
 
@@ -615,6 +639,20 @@ object RoostWidgetStore {
 
         saveAnalytics(context, newToday, jsonArr.toString(), getStreakDays(context))
 
+        // Record pending finalized session for guaranteed app-launch handoff
+        val userId = getUserId(context)
+        if (!userId.isNullOrBlank()) {
+            val pendingObj = JSONObject().apply {
+                put("userId", userId)
+                put("subject", subject)
+                put("started_at", startIso)
+                put("ended_at", nowIso())
+                put("focus_seconds", finalFocusSec)
+                put("break_seconds", totalBreakSec)
+            }
+            getPrefs(context).edit().putString(KEY_PENDING_FINALIZED_SESSION, pendingObj.toString()).apply()
+        }
+
         // Cancel background timer updates
         cancelTimerUpdate(context)
 
@@ -671,6 +709,9 @@ class RoostWidgetTimerReceiver : BroadcastReceiver() {
                         RoostCurrentSessionWidget().updateAll(context)
                     } catch (e: Exception) {}
                     RoostWidgetStore.scheduleNextMinuteUpdate(context, forceRestart = true)
+                } else {
+                    // Session ended between alarm schedule and fire — clean up
+                    RoostWidgetStore.cancelTimerUpdate(context)
                 }
             } finally {
                 pendingResult.finish()

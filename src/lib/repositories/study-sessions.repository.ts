@@ -8,6 +8,7 @@
 import { supabase } from "@/integrations/supabase/client";
 import { type Database } from "@/integrations/supabase/types";
 import type { IDataAdapter, QueryOptions } from "@/lib/offline/storage-adapter.interface";
+import { verifySessionPayload, ConflictError } from "@/lib/session-lifecycle";
 
 export type StudySessionRow = Database["public"]["Tables"]["study_sessions"]["Row"];
 export type StudySessionInsert = Database["public"]["Tables"]["study_sessions"]["Insert"];
@@ -44,7 +45,10 @@ class SupabaseStudySessionsAdapter implements IDataAdapter<StudySessionRow> {
   }
 
   async create(item: Omit<StudySessionRow, "id"> & { id?: string }): Promise<StudySessionRow> {
-    console.log("[STUDY_TIMER_TRACE] Step 7: Executing Supabase INSERT request for study_sessions", item);
+    console.log(
+      "[STUDY_TIMER_TRACE] Step 7: Executing Supabase INSERT request for study_sessions",
+      item,
+    );
 
     const { data, error } = await supabase
       .from("study_sessions")
@@ -105,7 +109,9 @@ export class StudySessionsRepository {
   }
 
   private notify(): void {
-    console.log("[STUDY_TIMER_TRACE] Step 13: Repository subscribers fired", { listenerCount: this.listeners.size });
+    console.log("[STUDY_TIMER_TRACE] Step 13: Repository subscribers fired", {
+      listenerCount: this.listeners.size,
+    });
     this.listeners.forEach((fn) => fn());
   }
 
@@ -137,24 +143,100 @@ export class StudySessionsRepository {
 
   async create(data: StudySessionInsert): Promise<StudySessionRow> {
     const dedupeKey = `${data.user_id}_${data.started_at}`;
-    
+
     // 1. Check if recently created in the last 20 seconds
     const recent = this.recentCreates.get(dedupeKey);
     if (recent && Date.now() - recent.timestamp < 20000) {
-      console.warn("[StudySessionsRepository] Deduplicating rapid repeat create call for session:", dedupeKey);
+      console.warn(
+        "[StudySessionsRepository] Deduplicating rapid repeat create call for session:",
+        dedupeKey,
+      );
       return recent.row;
     }
 
     // 2. Check if already in-flight
     const existingInFlight = this.inFlightCreates.get(dedupeKey);
     if (existingInFlight) {
-      console.warn("[StudySessionsRepository] Joining existing in-flight create operation for session:", dedupeKey);
+      console.warn(
+        "[StudySessionsRepository] Joining existing in-flight create operation for session:",
+        dedupeKey,
+      );
       return existingInFlight;
     }
 
     const promise = (async () => {
       try {
-        const res = await this.adapter.create(data as StudySessionRow);
+        let res: StudySessionRow;
+        try {
+          res = await this.adapter.create(data as StudySessionRow);
+        } catch (err: unknown) {
+          // PostgreSQL 23505 unique_violation handling on primary key id
+          const e = err as { code?: string; message?: string } | null;
+          const isUniqueViolation =
+            e?.code === "23505" ||
+            e?.message?.includes("duplicate key") ||
+            e?.message?.includes("23505");
+          if (isUniqueViolation && data.id) {
+            console.info(
+              "[StudySessionsRepository] 23505 unique_violation encountered for id:",
+              data.id,
+              "Verifying existing record...",
+            );
+            // Step 1 & 2: Fetch existing record. If fetch fails (network drop), rethrow err so caller retries without marking synced
+            const existing = await this.adapter.getById(data.id);
+            if (!existing) {
+              // Could not retrieve existing record; treat as transient verification failure
+              throw err;
+            }
+            // Step 3: Verify all 6 immutable & finalization fields match exactly
+            const isIdentical = verifySessionPayload(
+              {
+                user_id: existing.user_id,
+                started_at: existing.started_at,
+                ended_at: existing.ended_at,
+                focus_seconds: existing.focus_seconds ?? 0,
+                break_seconds: existing.break_seconds ?? 0,
+                subject: existing.subject,
+              },
+              {
+                user_id: data.user_id,
+                started_at: data.started_at,
+                ended_at: data.ended_at,
+                focus_seconds: data.focus_seconds ?? 0,
+                break_seconds: data.break_seconds ?? 0,
+                subject: data.subject,
+              },
+            );
+
+            if (isIdentical) {
+              console.info(
+                "[StudySessionsRepository] Idempotent retry confirmed: identical logical session already committed for id:",
+                data.id,
+              );
+              res = existing;
+            } else if (
+              existing.user_id === data.user_id &&
+              new Date(existing.started_at).getTime() === new Date(data.started_at).getTime() &&
+              existing.subject.trim() === data.subject.trim()
+            ) {
+              console.info(
+                "[StudySessionsRepository] Idempotent repeat stop confirmed: session already finalized for id:",
+                data.id,
+              );
+              res = existing;
+            } else {
+              console.error(
+                "[StudySessionsRepository] Fatal collision: existing row differs from candidate payload for id:",
+                data.id,
+              );
+              throw new ConflictError(
+                `CONFLICT_PAYLOAD_MISMATCH: Existing session ${data.id} contradicts candidate payload`,
+              );
+            }
+          } else {
+            throw err;
+          }
+        }
         this.recentCreates.set(dedupeKey, { row: res, timestamp: Date.now() });
         this.notify();
         return res;

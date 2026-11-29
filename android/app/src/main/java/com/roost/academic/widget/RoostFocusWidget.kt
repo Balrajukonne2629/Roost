@@ -8,7 +8,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.glance.unit.ColorProvider
 import androidx.glance.Button
 import androidx.glance.ButtonDefaults
 import androidx.glance.GlanceId
@@ -18,14 +17,16 @@ import androidx.glance.LocalContext
 import androidx.glance.LocalSize
 import androidx.glance.action.ActionParameters
 import androidx.glance.action.actionParametersOf
-import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.ActionCallback
 import androidx.glance.appwidget.action.actionRunCallback
+import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.cornerRadius
+import androidx.glance.appwidget.lazy.LazyColumn
+import androidx.glance.appwidget.lazy.items
 import androidx.glance.appwidget.provideContent
 import androidx.glance.background
 import androidx.glance.layout.Alignment
@@ -33,15 +34,18 @@ import androidx.glance.layout.Box
 import androidx.glance.layout.Column
 import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
+import androidx.glance.layout.fillMaxHeight
 import androidx.glance.layout.fillMaxSize
 import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
 import androidx.glance.layout.padding
+import androidx.glance.layout.size
 import androidx.glance.layout.width
 import androidx.glance.text.FontFamily
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
+import androidx.glance.unit.ColorProvider
 
 class RoostFocusWidget : GlanceAppWidget() {
 
@@ -86,62 +90,50 @@ class RoostFocusWidget : GlanceAppWidget() {
                 .fillMaxSize()
                 .background(RoostTheme.BackgroundColors)
                 .cornerRadius(16.dp)
-                .padding(if (isCompact) 10.dp else 14.dp)
+                .padding(if (isCompact) 10.dp else 12.dp)
                 .clickable(actionStartActivity(Intent(Intent.ACTION_VIEW, Uri.parse("roost://app/timer")))),
             contentAlignment = Alignment.Center
         ) {
-            if (isCompact) {
-                CompactFocusLayout(snapshot)
+            if (snapshot.isActive || snapshot.isStopping) {
+                ActiveFocusLayout(snapshot = snapshot, isCompact = isCompact)
             } else {
-                MediumFocusLayout(snapshot)
+                IdleFocusLayout(snapshot = snapshot, isCompact = isCompact)
             }
         }
     }
 
     @Composable
-    private fun CompactFocusLayout(snapshot: FocusWidgetSnapshot) {
-        val isStopping = snapshot.isStopping
-        val isActive = snapshot.isActive
-        val isRunning = snapshot.isRunning
-        val isPaused = snapshot.isPaused
-        val subject = snapshot.displaySubject
-        val elapsedHuman = RoostWidgetStore.formatHumanDuration(snapshot.elapsedFocusSec)
-        val todayHuman = RoostWidgetStore.formatHumanDuration(snapshot.todayFocusSec + (if (isRunning) snapshot.elapsedFocusSec else 0L))
-        val suggestedSubjects = snapshot.suggestedSubjects.take(4)
-        val selectedSubject = if (isActive || isStopping) {
-            subject
+    private fun IdleFocusLayout(snapshot: FocusWidgetSnapshot, isCompact: Boolean) {
+        val suggestedSubjects = snapshot.suggestedSubjects
+        val storedSubject = snapshot.subject
+        val selectedSubject = if (storedSubject.isNotBlank() && storedSubject != "—" && !storedSubject.equals("Study Session", ignoreCase = true)) {
+            storedSubject
         } else {
-            val stored = snapshot.subject
-            if (stored.isNotBlank() && stored != "—" && !stored.equals("Study Session", ignoreCase = true)) {
-                stored
-            } else {
-                suggestedSubjects.firstOrNull() ?: ""
-            }
+            suggestedSubjects.firstOrNull() ?: "DSA"
         }
-        val statusColor = if (isStopping) RoostTheme.DestructiveColors else RoostTheme.getStatusColor(if (snapshot.inFlightSubject != null) "studying" else snapshot.status)
+        val todayHuman = RoostWidgetStore.formatHumanDuration(snapshot.todayFocusSec)
 
         Column(
             modifier = GlanceModifier.fillMaxSize(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalAlignment = Alignment.CenterHorizontally
+            verticalAlignment = Alignment.Top,
+            horizontalAlignment = Alignment.Start
         ) {
-            // Header with status indicator & refresh button
+            // Header: Status / Brand Badge + Today's Focus Summary + Manual Refresh
             Row(
                 modifier = GlanceModifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalAlignment = Alignment.CenterHorizontally
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
                     modifier = GlanceModifier
-                        .background(statusColor)
-                        .cornerRadius(4.dp)
-                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                        .background(RoostTheme.ElevatedColors)
+                        .cornerRadius(6.dp)
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
                 ) {
                     Text(
-                        text = if (isStopping) "SAVING..." else if (isRunning) "STUDYING" else if (isPaused) "PAUSED" else "ROOST",
+                        text = if (isCompact) "ROOST" else "ROOST FOCUS",
                         style = TextStyle(
                             color = RoostTheme.TextPrimaryColors,
-                            fontSize = 9.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.Bold
                         )
                     )
@@ -149,7 +141,18 @@ class RoostFocusWidget : GlanceAppWidget() {
 
                 Spacer(modifier = GlanceModifier.defaultWeight())
 
-                // Compact manual refresh button
+                Text(
+                    text = if (isCompact) todayHuman else "Today's Focus: $todayHuman",
+                    maxLines = 1,
+                    style = TextStyle(
+                        color = RoostTheme.TextSecondaryColors,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                )
+
+                Spacer(modifier = GlanceModifier.width(6.dp))
+
                 Box(
                     modifier = GlanceModifier
                         .padding(2.dp)
@@ -166,39 +169,234 @@ class RoostFocusWidget : GlanceAppWidget() {
                 }
             }
 
-            Spacer(modifier = GlanceModifier.height(3.dp))
+            Spacer(modifier = GlanceModifier.height(6.dp))
 
-            // Timer (Minutes only)
-            Text(
-                text = if (isStopping) "Saving…" else if (isActive) elapsedHuman else todayHuman,
-                style = TextStyle(
-                    color = RoostTheme.TextPrimaryColors,
-                    fontSize = if (isActive || isStopping) 19.sp else 20.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = FontFamily.Monospace
+            // Body: Vertically Navigable List of Saved Subject Abbreviations + Prominent Play Button
+            Row(
+                modifier = GlanceModifier.fillMaxWidth().defaultWeight(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (suggestedSubjects.isEmpty()) {
+                    Column(
+                        modifier = GlanceModifier.defaultWeight().fillMaxHeight(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = "No saved subjects",
+                            style = TextStyle(
+                                color = RoostTheme.TextSecondaryColors,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        )
+                        Spacer(modifier = GlanceModifier.height(4.dp))
+                        Box(
+                            modifier = GlanceModifier
+                                .background(RoostTheme.ElevatedColors)
+                                .cornerRadius(6.dp)
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                .clickable(actionStartActivity(Intent(Intent.ACTION_VIEW, Uri.parse("roost://app/timer"))))
+                        ) {
+                            Text(
+                                text = "+ Add in Roost",
+                                style = TextStyle(
+                                    color = RoostTheme.AccentColors,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            )
+                        }
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = GlanceModifier.defaultWeight().fillMaxHeight(),
+                        horizontalAlignment = Alignment.Start
+                    ) {
+                        items(suggestedSubjects) { subject ->
+                            val isSelected = subject.equals(selectedSubject, ignoreCase = true)
+                            val abbrev = RoostWidgetStore.formatSubjectAbbreviation(subject)
+                            Box(
+                                modifier = GlanceModifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 2.dp)
+                                    .cornerRadius(8.dp)
+                                    .background(if (isSelected) RoostTheme.AccentColors else RoostTheme.ElevatedColors)
+                                    .padding(horizontal = 8.dp, vertical = 5.dp)
+                                    .clickable(
+                                        actionRunCallback<SelectSubjectActionCallback>(
+                                            actionParametersOf(PARAM_SUBJECT to subject)
+                                        )
+                                    ),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (isSelected) {
+                                        Text(
+                                            text = "● ",
+                                            style = TextStyle(
+                                                color = ColorProvider(Color.White),
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        )
+                                    }
+                                    Text(
+                                        text = abbrev,
+                                        maxLines = 1,
+                                        style = TextStyle(
+                                            color = if (isSelected) ColorProvider(Color.White) else RoostTheme.TextPrimaryColors,
+                                            fontSize = if (isCompact) 11.sp else 12.sp,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = GlanceModifier.width(if (isCompact) 8.dp else 12.dp))
+
+                // Prominent Circular Play Button
+                val playSubject = if (selectedSubject.isNotBlank()) selectedSubject else "DSA"
+                Box(
+                    modifier = GlanceModifier
+                        .size(if (isCompact) 44.dp else 52.dp)
+                        .cornerRadius(if (isCompact) 22.dp else 26.dp)
+                        .background(RoostTheme.AccentColors)
+                        .clickable(
+                            actionRunCallback<StartFocusActionCallback>(
+                                actionParametersOf(PARAM_SUBJECT to playSubject)
+                            )
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "▶",
+                        style = TextStyle(
+                            color = ColorProvider(Color.White),
+                            fontSize = if (isCompact) 18.sp else 22.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun ActiveFocusLayout(snapshot: FocusWidgetSnapshot, isCompact: Boolean) {
+        val isStopping = snapshot.isStopping
+        val isRunning = snapshot.isRunning
+        val isPaused = snapshot.isPaused
+        val subject = snapshot.displaySubject
+        val subjectAbbrev = RoostWidgetStore.formatSubjectAbbreviation(subject)
+        val elapsedHuman = RoostWidgetStore.formatHumanDuration(snapshot.elapsedFocusSec)
+        val statusColor = if (isStopping) RoostTheme.DestructiveColors else RoostTheme.getStatusColor(if (snapshot.inFlightSubject != null) "studying" else snapshot.status)
+
+        Column(
+            modifier = GlanceModifier.fillMaxSize(),
+            verticalAlignment = Alignment.Top,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            // Top Bar: Status Badge + Active Subject Label Prominently at Top + Refresh Button
+            Row(
+                modifier = GlanceModifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = GlanceModifier
+                        .background(statusColor)
+                        .cornerRadius(6.dp)
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = if (isStopping) "■ SAVING..." else if (isRunning) "● STUDYING" else "⏸ PAUSED",
+                        style = TextStyle(
+                            color = RoostTheme.TextPrimaryColors,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    )
+                }
+
+                Spacer(modifier = GlanceModifier.defaultWeight())
+
+                Box(
+                    modifier = GlanceModifier
+                        .background(RoostTheme.ElevatedColors)
+                        .cornerRadius(6.dp)
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = subjectAbbrev,
+                        maxLines = 1,
+                        style = TextStyle(
+                            color = RoostTheme.AccentColors,
+                            fontSize = if (isCompact) 11.sp else 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    )
+                }
+
+                Spacer(modifier = GlanceModifier.width(6.dp))
+
+                Box(
+                    modifier = GlanceModifier
+                        .padding(2.dp)
+                        .clickable(actionRunCallback<RefreshFocusActionCallback>())
+                ) {
+                    Text(
+                        text = "↻",
+                        style = TextStyle(
+                            color = RoostTheme.TextSecondaryColors,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    )
+                }
+            }
+
+            Spacer(modifier = GlanceModifier.height(4.dp))
+
+            // Center: Large Elapsed Timer (Hours and whole minutes only, no seconds)
+            Column(
+                modifier = GlanceModifier.fillMaxWidth().defaultWeight(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = if (isStopping) "Saving…" else elapsedHuman,
+                    style = TextStyle(
+                        color = RoostTheme.TextPrimaryColors,
+                        fontSize = if (isCompact) 24.sp else 30.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace
+                    )
                 )
-            )
+                if (isPaused && !isStopping) {
+                    Spacer(modifier = GlanceModifier.height(2.dp))
+                    Text(
+                        text = "PAUSED",
+                        style = TextStyle(
+                            color = RoostTheme.PausedColors,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    )
+                }
+            }
 
-            // Subject / Today Label
-            Text(
-                text = if (isActive || isStopping) subject else (selectedSubject.ifEmpty { "Today's Focus" }),
-                maxLines = 1,
-                style = TextStyle(
-                    color = if (isActive || isStopping) RoostTheme.AccentColors else RoostTheme.TextSecondaryColors,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium
-                )
-            )
-
-            Spacer(modifier = GlanceModifier.height(5.dp))
-
-            // Action Buttons
+            // Bottom Controls
             if (isStopping) {
                 Box(
                     modifier = GlanceModifier
                         .background(RoostTheme.ElevatedColors)
                         .cornerRadius(8.dp)
-                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
                         .fillMaxWidth(),
                     contentAlignment = Alignment.Center
                 ) {
@@ -211,299 +409,54 @@ class RoostFocusWidget : GlanceAppWidget() {
                         )
                     )
                 }
-            } else if (!isActive) {
-                val chipSubject = if (selectedSubject.isNotBlank()) selectedSubject else "DSA"
-                Box(
-                    modifier = GlanceModifier
-                        .background(RoostTheme.AccentColors)
-                        .cornerRadius(8.dp)
-                        .padding(horizontal = 8.dp, vertical = 6.dp)
-                        .clickable(
-                            actionRunCallback<StartFocusActionCallback>(
-                                actionParametersOf(PARAM_SUBJECT to chipSubject)
-                            )
-                        )
-                        .fillMaxWidth(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "▶ $chipSubject",
-                        maxLines = 1,
-                        style = TextStyle(
-                            color = ColorProvider(Color.White),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    )
-                }
             } else {
                 Row(
                     modifier = GlanceModifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    if (isRunning) {
-                        Button(
-                            text = "⏸",
-                            onClick = actionRunCallback<PauseFocusActionCallback>(),
-                            colors = ButtonDefaults.buttonColors(
-                                backgroundColor = RoostTheme.ElevatedColors,
-                                contentColor = RoostTheme.TextPrimaryColors
-                            ),
-                            modifier = GlanceModifier.height(32.dp).defaultWeight()
-                        )
-                    } else {
-                        Button(
-                            text = "▶",
-                            onClick = actionRunCallback<ResumeFocusActionCallback>(),
-                            colors = ButtonDefaults.buttonColors(
-                                backgroundColor = RoostTheme.StudyingColors,
-                                contentColor = RoostTheme.TextPrimaryColors
-                            ),
-                            modifier = GlanceModifier.height(32.dp).defaultWeight()
-                        )
-                    }
-                    Spacer(modifier = GlanceModifier.width(4.dp))
-                    Button(
-                        text = "⏹",
-                        onClick = actionRunCallback<StopFocusActionCallback>(),
-                        colors = ButtonDefaults.buttonColors(
-                            backgroundColor = RoostTheme.DestructiveColors,
-                            contentColor = RoostTheme.TextPrimaryColors
-                        ),
-                        modifier = GlanceModifier.height(32.dp).defaultWeight()
-                    )
-                }
-            }
-        }
-    }
-
-    @Composable
-    private fun MediumFocusLayout(snapshot: FocusWidgetSnapshot) {
-        val isStopping = snapshot.isStopping
-        val isActive = snapshot.isActive
-        val isRunning = snapshot.isRunning
-        val isPaused = snapshot.isPaused
-        val subject = snapshot.displaySubject
-        val elapsedHuman = RoostWidgetStore.formatHumanDuration(snapshot.elapsedFocusSec)
-        val todayHuman = RoostWidgetStore.formatHumanDuration(snapshot.todayFocusSec + (if (isRunning) snapshot.elapsedFocusSec else 0L))
-        val suggestedSubjects = snapshot.suggestedSubjects.take(4)
-        val selectedSubject = if (isActive || isStopping) {
-            subject
-        } else {
-            val stored = snapshot.subject
-            if (stored.isNotBlank() && stored != "—" && !stored.equals("Study Session", ignoreCase = true)) {
-                stored
-            } else {
-                suggestedSubjects.firstOrNull() ?: ""
-            }
-        }
-        val statusColor = if (isStopping) RoostTheme.DestructiveColors else RoostTheme.getStatusColor(if (snapshot.inFlightSubject != null) "studying" else snapshot.status)
-
-        Column(
-            modifier = GlanceModifier.fillMaxSize(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalAlignment = Alignment.Start
-        ) {
-            // Top Bar
-            Row(
-                modifier = GlanceModifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = GlanceModifier
-                        .background(statusColor)
-                        .cornerRadius(6.dp)
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                ) {
-                    Text(
-                        text = if (isStopping) "■ SAVING..." else if (isRunning) "● STUDYING" else if (isPaused) "⏸ PAUSED" else "ROOST FOCUS",
-                        style = TextStyle(
-                            color = RoostTheme.TextPrimaryColors,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    )
-                }
-
-                Spacer(modifier = GlanceModifier.defaultWeight())
-
-                Box(
-                    modifier = GlanceModifier
-                        .background(RoostTheme.ElevatedColors)
-                        .cornerRadius(6.dp)
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                ) {
-                    Text(
-                        text = "Today: $todayHuman",
-                        style = TextStyle(
-                            color = RoostTheme.TextSecondaryColors,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                    )
-                }
-
-                Spacer(modifier = GlanceModifier.width(6.dp))
-
-                // Compact manual refresh button
-                Box(
-                    modifier = GlanceModifier
-                        .padding(2.dp)
-                        .clickable(actionRunCallback<RefreshFocusActionCallback>())
-                ) {
-                    Text(
-                        text = "↻",
-                        style = TextStyle(
-                            color = RoostTheme.TextSecondaryColors,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    )
-                }
-            }
-
-            Spacer(modifier = GlanceModifier.height(4.dp))
-
-            // Main Content Row
-            Row(
-                modifier = GlanceModifier.fillMaxWidth().defaultWeight(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = GlanceModifier.defaultWeight()) {
-                    Text(
-                        text = if (isStopping) "Saving…" else if (isActive) elapsedHuman else "Ready to focus?",
-                        style = TextStyle(
-                            color = RoostTheme.TextPrimaryColors,
-                            fontSize = if (isActive || isStopping) 24.sp else 18.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = if (isActive || isStopping) FontFamily.Monospace else FontFamily.SansSerif
-                        )
-                    )
-                    Text(
-                        text = if (isActive || isStopping) subject else "Tap a subject to start focus:",
-                        maxLines = 1,
-                        style = TextStyle(
-                            color = if (isActive || isStopping) RoostTheme.AccentColors else RoostTheme.TextMutedColors,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                    )
-                }
-            }
-
-            // Action Row
-            if (isStopping) {
-                Row(
-                    modifier = GlanceModifier.fillMaxWidth().padding(top = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                    // Left Control: Stop Button (Circular control with square stop icon)
                     Box(
                         modifier = GlanceModifier
-                            .background(RoostTheme.ElevatedColors)
-                            .cornerRadius(8.dp)
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
-                            .fillMaxWidth(),
+                            .size(if (isCompact) 40.dp else 46.dp)
+                            .cornerRadius(if (isCompact) 20.dp else 23.dp)
+                            .background(RoostTheme.DestructiveColors)
+                            .clickable(actionRunCallback<StopFocusActionCallback>()),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "■ SAVING SESSION...",
-                            style = TextStyle(
-                                color = RoostTheme.TextSecondaryColors,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        )
-                    }
-                }
-            } else if (!isActive) {
-                Row(
-                    modifier = GlanceModifier.fillMaxWidth().padding(top = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    val displayChips = suggestedSubjects.take(2)
-                    displayChips.forEach { chipSubject ->
-                        val chipLabel = if (chipSubject.length > 11) chipSubject.take(10) + "…" else chipSubject
-                        Box(
-                            modifier = GlanceModifier
-                                .background(RoostTheme.ElevatedColors)
-                                .cornerRadius(8.dp)
-                                .padding(horizontal = 8.dp, vertical = 6.dp)
-                                .clickable(
-                                    actionRunCallback<StartFocusActionCallback>(
-                                        actionParametersOf(PARAM_SUBJECT to chipSubject)
-                                    )
-                                )
-                                .defaultWeight(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "▶ $chipLabel",
-                                maxLines = 1,
-                                style = TextStyle(
-                                    color = RoostTheme.TextPrimaryColors,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            )
-                        }
-                        Spacer(modifier = GlanceModifier.width(6.dp))
-                    }
-                    Box(
-                        modifier = GlanceModifier
-                            .background(RoostTheme.AccentColors)
-                            .cornerRadius(8.dp)
-                            .padding(horizontal = 8.dp, vertical = 6.dp)
-                            .clickable(actionStartActivity(Intent(Intent.ACTION_VIEW, Uri.parse("roost://app/timer"))))
-                            .width(64.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "+ More",
-                            maxLines = 1,
+                            text = "■",
                             style = TextStyle(
                                 color = ColorProvider(Color.White),
-                                fontSize = 12.sp,
+                                fontSize = if (isCompact) 14.sp else 16.sp,
                                 fontWeight = FontWeight.Bold
                             )
                         )
                     }
-                }
-            } else {
-                Row(
-                    modifier = GlanceModifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (isRunning) {
-                        Button(
-                            text = "⏸ PAUSE",
-                            onClick = actionRunCallback<PauseFocusActionCallback>(),
-                            colors = ButtonDefaults.buttonColors(
-                                backgroundColor = RoostTheme.ElevatedColors,
-                                contentColor = RoostTheme.TextPrimaryColors
+
+                    Spacer(modifier = GlanceModifier.width(if (isCompact) 16.dp else 24.dp))
+
+                    // Right Control: Pause while running, Resume while paused (Circular control)
+                    Box(
+                        modifier = GlanceModifier
+                            .size(if (isCompact) 40.dp else 46.dp)
+                            .cornerRadius(if (isCompact) 20.dp else 23.dp)
+                            .background(if (isRunning) RoostTheme.ElevatedColors else RoostTheme.StudyingColors)
+                            .clickable(
+                                if (isRunning) actionRunCallback<PauseFocusActionCallback>()
+                                else actionRunCallback<ResumeFocusActionCallback>()
                             ),
-                            modifier = GlanceModifier.height(34.dp).defaultWeight()
-                        )
-                    } else {
-                        Button(
-                            text = "▶ RESUME",
-                            onClick = actionRunCallback<ResumeFocusActionCallback>(),
-                            colors = ButtonDefaults.buttonColors(
-                                backgroundColor = RoostTheme.StudyingColors,
-                                contentColor = RoostTheme.TextPrimaryColors
-                            ),
-                            modifier = GlanceModifier.height(34.dp).defaultWeight()
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (isRunning) "⏸" else "▶",
+                            style = TextStyle(
+                                color = if (isRunning) RoostTheme.TextPrimaryColors else ColorProvider(Color.White),
+                                fontSize = if (isCompact) 14.sp else 16.sp,
+                                fontWeight = FontWeight.Bold
+                            )
                         )
                     }
-                    Spacer(modifier = GlanceModifier.width(6.dp))
-                    Button(
-                        text = "■ STOP",
-                        onClick = actionRunCallback<StopFocusActionCallback>(),
-                        colors = ButtonDefaults.buttonColors(
-                            backgroundColor = RoostTheme.DestructiveColors,
-                            contentColor = RoostTheme.TextPrimaryColors
-                        ),
-                        modifier = GlanceModifier.height(34.dp).defaultWeight()
-                    )
                 }
             }
         }

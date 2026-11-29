@@ -54,6 +54,9 @@
 /* Light Mode — crisp academic slate-blue tinted surfaces */
 :root {
   --radius: 0.625rem;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
   --background: oklch(0.975 0.014 250);
   --foreground: oklch(0.20 0.015 250);
   --card: oklch(0.995 0.006 250);
@@ -138,6 +141,9 @@
   * {
     border-color: var(--color-border);
   }
+  html {
+    -webkit-tap-highlight-color: transparent;
+  }
   html, body, #root {
     height: 100%;
   }
@@ -199,4 +205,492 @@
   -webkit-overflow-scrolling: touch;
   overscroll-behavior-y: contain;
 }
+
+/* ==========================================================================
+   Emil Kowalski Craft Motion System — Planned Motion Update
+   ========================================================================== */
+
+/* Swipe-to-Reveal session edit interaction */
+.session-card-swipe-action {
+  width: 72px;
+}
+
+.session-card-foreground {
+  transition: transform 240ms var(--ease-out);
+  will-change: transform;
+  touch-action: pan-y;
+}
+
+.session-card-foreground.swiping {
+  transition: none;
+}
+
+/* Keyframes for Click-Driven Navigation & System Micro-Motions */
+
+/* Dashboard: Restrained fade-and-rise entrance for content blocks */
+@keyframes dashboard-block-rise {
+  0% {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.dashboard-block-rise-1 {
+  animation: dashboard-block-rise 420ms var(--ease-out) both;
+}
+.dashboard-block-rise-2 {
+  animation: dashboard-block-rise 420ms var(--ease-out) 30ms both;
+}
+.dashboard-block-rise-3 {
+  animation: dashboard-block-rise 420ms var(--ease-out) 60ms both;
+}
+.dashboard-block-rise-4 {
+  animation: dashboard-block-rise 420ms var(--ease-out) 90ms both;
+}
+
+/* Knowledge Vault: Book page turns naturally around central spine (12px, 14px); silhouette is 100% stationary */
+@keyframes vault-page-turn {
+  0% { transform: scaleX(1) translateY(0) skewY(0deg); opacity: 1; }
+  45% { transform: scaleX(-0.85) translateY(-1px) skewY(-5deg); opacity: 0.95; }
+  100% { transform: scaleX(1) translateY(0) skewY(0deg); opacity: 1; }
+}
+
+/* Chat: Two speech bubbles move slightly toward each other then return to rest */
+@keyframes chat-bubble-lead-converge {
+  0% { transform: translate(0, 0); }
+  45% { transform: translate(1.5px, 1.5px); }
+  100% { transform: translate(0, 0); }
+}
+@keyframes chat-bubble-follow-converge {
+  0% { transform: translate(0, 0); }
+  45% { transform: translate(-1.5px, -1.5px); }
+  100% { transform: translate(0, 0); }
+}
+
+/* Analytics: Three chart bars rise from baseline (y=17) with subtle stagger */
+@keyframes bar-rise-left {
+  0% { transform: scaleY(1); }
+  45% { transform: scaleY(1.8); }
+  100% { transform: scaleY(1); }
+}
+@keyframes bar-rise-mid {
+  0% { transform: scaleY(1); }
+  45% { transform: scaleY(1.4); }
+  100% { transform: scaleY(1); }
+}
+@keyframes bar-rise-right {
+  0% { transform: scaleY(1); }
+  45% { transform: scaleY(1.55); }
+  100% { transform: scaleY(1); }
+}
+
+/* Study Timer: Controlled sweep of ONLY the clock hand pivoted at clock center (12px, 14px) */
+@keyframes timer-hand-sweep {
+  0% { transform: rotate(0deg); }
+  50% { transform: rotate(100deg); }
+  100% { transform: rotate(0deg); }
+}
+
+/* Calendar: Front page sheet lifts and flips backward behind binder line (12px, 10px); frame is 100% stationary */
+@keyframes calendar-page-flip {
+  0% { transform: scaleY(1) translateY(0); opacity: 1; }
+  45% { transform: scaleY(0.15) translateY(-1px); opacity: 0.6; }
+  100% { transform: scaleY(1) translateY(0); opacity: 1; }
+}
+
+/* Work Hub: Checkmark draws inside stationary checkbox */
+@keyframes checkmark-draw-click {
+  0% { stroke-dashoffset: 24; }
+  100% { stroke-dashoffset: 0; }
+}
+
+/* Team Hub: Outlines move gently inward toward each other then return to rest */
+@keyframes team-companion-inward {
+  0% { transform: translateX(0); }
+  45% { transform: translateX(-2px); }
+  100% { transform: translateX(0); }
+}
+@keyframes team-center-inward {
+  0% { transform: translateX(0); }
+  45% { transform: translateX(1px); }
+  100% { transform: translateX(0); }
+}
+
+/* Study Wellbeing: One-shot smooth transition from outline to filled heart */
+@keyframes heart-fill-burst {
+  0% { fill: transparent; fill-opacity: 0; }
+  45% { fill: currentColor; fill-opacity: 0.9; }
+  100% { fill: transparent; fill-opacity: 0; }
+}
+
+/* AI Assistant: Main anchor stays stationary (subtle brightness only); secondary stars twinkle */
+@keyframes sparkle-primary-twinkle {
+  0% { filter: brightness(1); }
+  45% { filter: brightness(1.35); }
+  100% { filter: brightness(1); }
+}
+@keyframes sparkle-secondary-twinkle {
+  0% { transform: scale(1); opacity: 0.6; }
+  45% { transform: scale(1.4); opacity: 1; }
+  100% { transform: scale(1); opacity: 0.6; }
+}
+
+/* Settings: ONLY the internal gear mechanism rotates around center (12px, 12px) by a small angle */
+@keyframes gear-click-settle {
+  0% { transform: rotate(0deg); }
+  45% { transform: rotate(32deg); }
+  100% { transform: rotate(0deg); }
+}
+
+/* Notification Bell: Damped inbound oscillation (12px, 3px) */
+@keyframes icon-bell-ring {
+  0% { transform: rotate(0deg); }
+  20% { transform: rotate(10deg); }
+  40% { transform: rotate(-8deg); }
+  60% { transform: rotate(5deg); }
+  80% { transform: rotate(-2deg); }
+  100% { transform: rotate(0deg); }
+}
+
+/* Notification Bell: Distinct subtle click lift to the left */
+@keyframes icon-bell-click-lift {
+  0% { transform: rotate(0deg); }
+  40% { transform: rotate(-12deg); }
+  100% { transform: rotate(0deg); }
+}
+
+/* ==========================================================================
+   Click-Driven One-Shot Animation Bindings (.nav-icon-animating)
+   NO decorative animations on hover!
+   Invariant: The icon body remains stationary; ONLY the internal part moves.
+   ========================================================================== */
+
+/* Knowledge Vault: ONLY the page sheet turns; book silhouette & spine remain 100% stationary */
+.icon-vault .vault-page-sheet,
+.icon-vault path:nth-of-type(3) {
+  transform-box: view-box;
+  transform-origin: 12px 14px;
+  transform: scaleX(1) translateY(0) skewY(0deg);
+  opacity: 1;
+  transition: transform 300ms var(--ease-out), opacity 300ms var(--ease-out);
+}
+.nav-icon-animating.icon-vault .vault-page-sheet,
+.nav-icon-animating.icon-vault path:nth-of-type(3) {
+  transform-box: view-box;
+  transform-origin: 12px 14px;
+  animation: vault-page-turn 540ms var(--ease-out);
+}
+.nav-icon-active.icon-vault .vault-page-sheet,
+.nav-icon-active.icon-vault path:nth-of-type(3) {
+  transform: scaleX(-0.85) translateY(-1px) skewY(-5deg);
+  opacity: 0.95;
+  animation: none;
+}
+
+/* Chat: ONLY the two bubbles move inward; icon root stays stationary */
+.icon-chat path:nth-of-type(1) {
+  transform-box: view-box;
+  transform: translate(0, 0);
+  transition: transform 260ms var(--ease-out);
+}
+.icon-chat path:nth-of-type(2) {
+  transform-box: view-box;
+  transform: translate(0, 0);
+  transition: transform 260ms var(--ease-out);
+}
+.nav-icon-animating.icon-chat path:nth-of-type(1) {
+  transform-box: view-box;
+  animation: chat-bubble-lead-converge 420ms var(--ease-out);
+}
+.nav-icon-animating.icon-chat path:nth-of-type(2) {
+  transform-box: view-box;
+  animation: chat-bubble-follow-converge 420ms var(--ease-out);
+}
+.nav-icon-active.icon-chat path:nth-of-type(1) {
+  transform: translate(1.5px, 1.5px);
+  animation: none;
+}
+.nav-icon-active.icon-chat path:nth-of-type(2) {
+  transform: translate(-1.5px, -1.5px);
+  animation: none;
+}
+
+/* Analytics: Axes remain 100% stationary; ONLY the bars grow upward from y=17 */
+.icon-analytics path:nth-of-type(4) {
+  transform-box: view-box;
+  transform-origin: 8px 17px;
+  transform: scaleY(1);
+  transition: transform 280ms var(--ease-out);
+}
+.icon-analytics path:nth-of-type(3) {
+  transform-box: view-box;
+  transform-origin: 13px 17px;
+  transform: scaleY(1);
+  transition: transform 280ms var(--ease-out) 30ms;
+}
+.icon-analytics path:nth-of-type(2) {
+  transform-box: view-box;
+  transform-origin: 18px 17px;
+  transform: scaleY(1);
+  transition: transform 280ms var(--ease-out) 60ms;
+}
+.nav-icon-animating.icon-analytics path:nth-of-type(4) {
+  transform-box: view-box;
+  transform-origin: 8px 17px;
+  animation: bar-rise-left 440ms var(--ease-out);
+}
+.nav-icon-animating.icon-analytics path:nth-of-type(3) {
+  transform-box: view-box;
+  transform-origin: 13px 17px;
+  animation: bar-rise-mid 440ms var(--ease-out) 30ms;
+}
+.nav-icon-animating.icon-analytics path:nth-of-type(2) {
+  transform-box: view-box;
+  transform-origin: 18px 17px;
+  animation: bar-rise-right 440ms var(--ease-out) 60ms;
+}
+.nav-icon-active.icon-analytics path:nth-of-type(4) {
+  transform: scaleY(1.75);
+  animation: none;
+}
+.nav-icon-active.icon-analytics path:nth-of-type(3) {
+  transform: scaleY(1.4);
+  animation: none;
+}
+.nav-icon-active.icon-analytics path:nth-of-type(2) {
+  transform: scaleY(1.55);
+  animation: none;
+}
+
+/* Study Timer: Clock face and stopper remain stationary; ONLY hand sweeps */
+.icon-timer line:nth-of-type(2) {
+  transform-box: view-box;
+  transform-origin: 12px 14px;
+  transform: rotate(0deg);
+  transition: transform 280ms var(--ease-out);
+}
+.nav-icon-animating.icon-timer line:nth-of-type(2) {
+  transform-box: view-box;
+  transform-origin: 12px 14px;
+  animation: timer-hand-sweep 440ms var(--ease-out);
+}
+.nav-icon-active.icon-timer line:nth-of-type(2) {
+  transform: rotate(72deg);
+  animation: none;
+}
+
+/* Calendar: Frame, pins, and header line remain stationary; ONLY front page sheet flips */
+.icon-calendar .calendar-page-sheet,
+.icon-calendar path:nth-of-type(4) {
+  transform-box: view-box;
+  transform-origin: 12px 10px;
+  transform: scaleY(1) translateY(0);
+  opacity: 1;
+  transition: transform 280ms var(--ease-out), opacity 280ms var(--ease-out);
+}
+.nav-icon-animating.icon-calendar .calendar-page-sheet,
+.nav-icon-animating.icon-calendar path:nth-of-type(4) {
+  transform-box: view-box;
+  transform-origin: 12px 10px;
+  animation: calendar-page-flip 540ms var(--ease-out);
+}
+.nav-icon-active.icon-calendar .calendar-page-sheet,
+.nav-icon-active.icon-calendar path:nth-of-type(4) {
+  transform: scaleY(0.18) translateY(-1px);
+  opacity: 0.55;
+  animation: none;
+}
+
+/* Work Hub: Checkbox outline remains stationary; ONLY checkmark draws */
+.icon-work path:nth-of-type(2) {
+  stroke-dasharray: 24;
+  stroke-dashoffset: 0;
+  transition: stroke-dashoffset 280ms var(--ease-out), opacity 280ms var(--ease-out);
+}
+.nav-icon-active.icon-work path:nth-of-type(2) {
+  stroke-dashoffset: 0;
+  opacity: 1;
+}
+.nav-icon-animating.icon-work path:nth-of-type(2) {
+  stroke-dasharray: 24;
+  animation: checkmark-draw-click 440ms var(--ease-out);
+}
+
+/* Team Hub: Individual people groups move gently inward; icon stays centered */
+.icon-team path:nth-of-type(2),
+.icon-team path:nth-of-type(3) {
+  transform-box: view-box;
+  transform: translateX(0);
+  transition: transform 260ms var(--ease-out);
+}
+.icon-team path:nth-of-type(1),
+.icon-team circle {
+  transform-box: view-box;
+  transform: translateX(0);
+  transition: transform 260ms var(--ease-out);
+}
+.nav-icon-animating.icon-team path:nth-of-type(2),
+.nav-icon-animating.icon-team path:nth-of-type(3) {
+  transform-box: view-box;
+  animation: team-companion-inward 420ms var(--ease-out);
+}
+.nav-icon-animating.icon-team path:nth-of-type(1),
+.nav-icon-animating.icon-team circle {
+  transform-box: view-box;
+  animation: team-center-inward 420ms var(--ease-out);
+}
+.nav-icon-active.icon-team path:nth-of-type(2),
+.nav-icon-active.icon-team path:nth-of-type(3) {
+  transform: translateX(-2px);
+  animation: none;
+}
+.nav-icon-active.icon-team path:nth-of-type(1),
+.nav-icon-active.icon-team circle {
+  transform: translateX(1px);
+  animation: none;
+}
+
+/* Study Wellbeing: Outline remains stationary; ONLY interior fill fades */
+.icon-wellbeing path {
+  fill: transparent;
+  fill-opacity: 0;
+  transition: fill 280ms var(--ease-out), fill-opacity 280ms var(--ease-out);
+}
+.nav-icon-animating.icon-wellbeing path {
+  animation: heart-fill-burst 460ms var(--ease-out);
+}
+.nav-icon-active.icon-wellbeing path {
+  fill: currentColor;
+  fill-opacity: 0.9;
+  animation: none;
+}
+
+/* AI Assistant: Anchor sparkle remains stationary; ONLY secondary stars twinkle */
+.icon-assistant path:nth-of-type(1) {
+  filter: brightness(1);
+  transition: filter 260ms var(--ease-out);
+}
+.icon-assistant path:nth-of-type(2),
+.icon-assistant path:nth-of-type(3) {
+  transform-box: view-box;
+  transform-origin: 20px 4px;
+  transform: scale(1);
+  opacity: 0.7;
+  transition: transform 260ms var(--ease-out), opacity 260ms var(--ease-out);
+}
+.icon-assistant circle {
+  transform-box: view-box;
+  transform-origin: 4px 20px;
+  transform: scale(1);
+  opacity: 0.7;
+  transition: transform 260ms var(--ease-out), opacity 260ms var(--ease-out);
+}
+.nav-icon-animating.icon-assistant path:nth-of-type(1) {
+  animation: sparkle-primary-twinkle 440ms var(--ease-out);
+}
+.nav-icon-animating.icon-assistant path:nth-of-type(2),
+.nav-icon-animating.icon-assistant path:nth-of-type(3) {
+  transform-box: view-box;
+  transform-origin: 20px 4px;
+  animation: sparkle-secondary-twinkle 440ms var(--ease-out);
+}
+.nav-icon-animating.icon-assistant circle {
+  transform-box: view-box;
+  transform-origin: 4px 20px;
+  animation: sparkle-secondary-twinkle 440ms var(--ease-out) 30ms;
+}
+.nav-icon-active.icon-assistant path:nth-of-type(1) {
+  filter: brightness(1.25);
+  animation: none;
+}
+.nav-icon-active.icon-assistant path:nth-of-type(2),
+.nav-icon-active.icon-assistant path:nth-of-type(3) {
+  transform: scale(1.25);
+  opacity: 1;
+  animation: none;
+}
+.nav-icon-active.icon-assistant circle {
+  transform: scale(1.25);
+  opacity: 1;
+  animation: none;
+}
+
+/* Settings: SVG root stays completely stationary; ONLY internal gear mechanism rotates */
+.icon-settings path,
+.icon-settings circle {
+  transform-box: view-box;
+  transform-origin: 12px 12px;
+  transform: rotate(0deg);
+  transition: transform 280ms var(--ease-out);
+}
+.nav-icon-animating.icon-settings path,
+.nav-icon-animating.icon-settings circle {
+  transform-box: view-box;
+  transform-origin: 12px 12px;
+  animation: gear-click-settle 440ms var(--ease-out);
+}
+.nav-icon-active.icon-settings path,
+.nav-icon-active.icon-settings circle {
+  transform: rotate(32deg);
+  animation: none;
+}
+
+/* Bell classes */
+.icon-bell-settled {
+  transform-box: view-box;
+  transform-origin: 12px 3px;
+  transform: rotate(0deg);
+  transition: transform 220ms var(--ease-out);
+}
+
+.icon-bell-active-route {
+  transform-box: view-box;
+  transform-origin: 12px 3px;
+  transform: rotate(-10deg);
+  transition: transform 220ms var(--ease-out);
+}
+
+.icon-bell-ringing {
+  transform-box: view-box;
+  transform-origin: 12px 3px;
+  animation: icon-bell-ring 400ms var(--ease-out);
+}
+
+.icon-bell-lift {
+  transform-box: view-box;
+  transform-origin: 12px 3px;
+  animation: icon-bell-click-lift 240ms var(--ease-out);
+}
+
+/* Reduced motion accessibility contract: drop transforms and decorative movement */
+@media (prefers-reduced-motion: reduce) {
+  .session-card-foreground,
+  .session-card-swipe-action,
+  .icon-bell-settled,
+  .icon-bell-active-route,
+  .nav-icon-active,
+  .nav-icon-active * {
+    transition: none !important;
+    transform: none !important;
+  }
+  .nav-icon-animating,
+  .nav-icon-animating *,
+  .nav-icon-active,
+  .nav-icon-active *,
+  .icon-bell-ringing,
+  .icon-bell-lift,
+  .dashboard-block-rise-1,
+  .dashboard-block-rise-2,
+  .dashboard-block-rise-3,
+  .dashboard-block-rise-4 {
+    animation: none !important;
+    transform: none !important;
+    opacity: 1 !important;
+  }
+}
+
 

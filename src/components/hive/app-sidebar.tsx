@@ -1,13 +1,15 @@
 import { Link, useRouterState } from "@tanstack/react-router";
 import {
-  LayoutDashboard, Timer, Calendar, CheckSquare, FolderKanban, BookOpen,
+  LayoutDashboard, Timer, CheckSquare, FolderKanban,
   HardDrive, Megaphone, MessagesSquare, BarChart3, Sparkles, Settings,
   ChevronsLeft, ChevronsRight, Heart, RotateCw, Download, ShieldAlert, Activity, Users, Bell,
 } from "lucide-react";
-import { useEffect, useState, type ComponentType } from "react";
+import { VaultBookNavIcon, CalendarNavIcon } from "./nav-icons";
+import { useEffect, useRef, useState, type ComponentType } from "react";
 import { cn } from "@/lib/utils";
 import { useChat } from "@/lib/chat";
 import { useNotifications } from "@/lib/services/notification.service";
+import { useNavAnimation } from "@/lib/nav-animation";
 
 export type NavItem = {
   to: string;
@@ -29,21 +31,23 @@ export const navGroups: NavGroup[] = [
     ],
   },
   {
-    title: "Organize",
+    title: "Work",
     items: [
-      { to: "/calendar", label: "Calendar", icon: Calendar },
-      { to: "/tasks", label: "Tasks", icon: CheckSquare },
-      { to: "/projects", label: "Projects", icon: FolderKanban },
-      { to: "/vault", label: "Knowledge Vault", icon: BookOpen },
+      { to: "/work", label: "Work Hub", icon: CheckSquare },
+      { to: "/calendar", label: "Calendar", icon: CalendarNavIcon },
+    ],
+  },
+  {
+    title: "Knowledge",
+    items: [
+      { to: "/vault", label: "Knowledge Vault", icon: VaultBookNavIcon },
     ],
   },
   {
     title: "Connect",
     items: [
       { to: "/chat", label: "Chat", icon: MessagesSquare },
-      { to: "/team", label: "Team Presence", icon: Users },
-      { to: "/announcements", label: "Announcements", icon: Megaphone },
-      { to: "/activity", label: "Activity Feed", icon: Activity },
+      { to: "/team", label: "Team Hub", icon: Users },
     ],
   },
   {
@@ -51,16 +55,11 @@ export const navGroups: NavGroup[] = [
     items: [
       { to: "/analytics", label: "Analytics", icon: BarChart3 },
       { to: "/wellbeing", label: "Study Wellbeing", icon: Heart },
-      { to: "/notifications", label: "Notifications", icon: Bell },
     ],
   },
   {
     title: "System",
     items: [
-      { to: "/storage", label: "Storage", icon: HardDrive },
-      { to: "/sync-center", label: "Sync Center", icon: RotateCw },
-      { to: "/offline-downloads", label: "Offline Downloads", icon: Download },
-      { to: "/sync-diagnostics", label: "Sync Diagnostics", icon: ShieldAlert },
       { to: "/assistant", label: "AI Assistant", icon: Sparkles },
     ],
   },
@@ -74,10 +73,45 @@ export const nav: NavItem[] = [
   settingsItem,
 ];
 
+function getIconMotionClass(to: string): string {
+  switch (to) {
+    case "/vault": return "icon-vault";
+    case "/chat": return "icon-chat";
+    case "/analytics": return "icon-analytics";
+    case "/timer": return "icon-timer";
+    case "/calendar": return "icon-calendar";
+    case "/work": return "icon-work";
+    case "/team": return "icon-team";
+    case "/wellbeing": return "icon-wellbeing";
+    case "/assistant": return "icon-assistant";
+    case "/settings": return "icon-settings";
+    default: return "";
+  }
+}
+
 export function AppSidebar() {
   const [override, setOverride] = useState<boolean | null>(null);
   const [autoCollapsed, setAutoCollapsed] = useState(false);
   const pathname = useRouterState({ select: s => s.location.pathname });
+  const { animatingRoute, triggerNavAnimation, cancelNavAnimation } = useNavAnimation();
+  const [workJustEntered, setWorkJustEntered] = useState(false);
+  const prevPathnameRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const isWork = pathname === "/work" || pathname.startsWith("/work");
+    const wasWork = prevPathnameRef.current === "/work" || (prevPathnameRef.current !== null && prevPathnameRef.current.startsWith("/work"));
+
+    if (isWork && !wasWork) {
+      setWorkJustEntered(true);
+      const timer = setTimeout(() => {
+        setWorkJustEntered(false);
+      }, 480);
+      return () => clearTimeout(timer);
+    } else if (!isWork) {
+      setWorkJustEntered(false);
+    }
+    prevPathnameRef.current = pathname;
+  }, [pathname]);
 
   useEffect(() => {
     const mq = window.matchMedia("(max-width: 1279.98px)");
@@ -92,66 +126,91 @@ export function AppSidebar() {
   return (
     <aside
       style={{ width: collapsed ? 60 : 232 }}
-      className="hidden md:flex shrink-0 h-screen sticky top-0 flex-col border-r bg-sidebar text-sidebar-foreground transition-[width] duration-200"
+      className="hidden md:flex shrink-0 h-screen sticky top-0 flex-col border-r bg-sidebar text-sidebar-foreground transition-[width] duration-200 overflow-hidden select-none"
     >
       <div className="h-12 flex items-center gap-2 px-3 border-b shrink-0">
         <div className="w-6 h-6 rounded-md bg-primary/15 border border-primary/30 grid place-items-center text-primary text-[11px] font-bold">R</div>
         {!collapsed && <span className="text-sm font-semibold tracking-tight">Roost</span>}
       </div>
 
-      <nav className="flex-1 py-2 px-2 space-y-2 overflow-y-auto">
-        {navGroups.map((group, gIdx) => (
-          <div key={group.title} className="space-y-0.5">
-            {!collapsed ? (
-              <div className="px-2 pt-1.5 pb-1 text-[10px] uppercase font-bold tracking-wider text-muted-foreground/60 select-none">
-                {group.title}
-              </div>
-            ) : (
-              gIdx > 0 && <div className="my-1.5 border-t border-border/40" />
-            )}
-            {group.items.map((item) => {
-              const active = pathname === item.to || (item.to !== "/" && pathname.startsWith(item.to));
-              const Icon = item.icon;
-              return (
-                <Link
-                  key={item.to}
-                  to={item.to}
-                  className={cn(
-                    "group flex items-center gap-2.5 rounded-md px-2 py-1.5 text-[13px] transition-colors relative font-medium",
-                    active
-                      ? "bg-sidebar-accent text-sidebar-accent-foreground font-semibold"
-                      : "text-sidebar-foreground/75 hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground",
-                    collapsed && "justify-center px-0"
-                  )}
-                  title={collapsed ? item.label : undefined}
-                >
-                  <Icon className="w-4 h-4 shrink-0" />
-                  {!collapsed && <span className="truncate flex-1">{item.label}</span>}
-                  {item.to === "/chat" && <ChatUnreadBadge collapsed={collapsed} />}
-                  {item.to === "/notifications" && <NotificationUnreadBadge collapsed={collapsed} />}
-                </Link>
-              );
-            })}
-          </div>
-        ))}
+      <nav className="flex-1 py-1.5 px-2 space-y-1.5 overflow-hidden flex flex-col justify-between">
+        <div className="space-y-1.5">
+          {navGroups.map((group, gIdx) => (
+            <div key={group.title} className="space-y-0.5">
+              {!collapsed ? (
+                <div className="px-2 pt-1 pb-0.5 text-[10px] uppercase font-bold tracking-wider text-muted-foreground/60 select-none">
+                  {group.title}
+                </div>
+              ) : (
+                gIdx > 0 && <div className="my-1 border-t border-border/40" />
+              )}
+              {group.items.map((item) => {
+                const active = pathname === item.to || (item.to !== "/" && pathname.startsWith(item.to));
+                const isAnimating = animatingRoute === item.to || (item.to === "/work" && workJustEntered);
+                const Icon = item.icon;
+                const motionClass = getIconMotionClass(item.to);
+
+                const handleClick = () => {
+                  // Only animate on intentional navigation; do not replay on already-active route
+                  if (!active) {
+                    triggerNavAnimation(item.to);
+                  }
+                };
+
+                return (
+                  <Link
+                    key={item.to}
+                    to={item.to}
+                    onClick={handleClick}
+                    className={cn(
+                      "group flex items-center gap-2.5 rounded-md px-2 py-1.5 text-[13px] transition-colors relative font-medium",
+                      active
+                        ? "bg-sidebar-accent text-sidebar-accent-foreground font-semibold"
+                        : "nav-item-inactive text-sidebar-foreground/75 hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground active:scale-[0.98]",
+                      collapsed && "justify-center px-0"
+                    )}
+                    title={collapsed ? item.label : undefined}
+                  >
+                    <Icon className={cn("w-4 h-4 shrink-0 transition-transform", motionClass, active && "nav-icon-active", isAnimating && "nav-icon-animating")} />
+                    {!collapsed && <span className="truncate flex-1">{item.label}</span>}
+                    {item.to === "/chat" && <ChatUnreadBadge collapsed={collapsed} />}
+                  </Link>
+                );
+              })}
+            </div>
+          ))}
+        </div>
       </nav>
 
       {/* Settings pinned at bottom of navigation */}
       <div className="p-2 border-t border-border/60 shrink-0">
-        <Link
-          to={settingsItem.to}
-          className={cn(
-            "group flex items-center gap-2.5 rounded-md px-2 py-1.5 text-[13px] transition-colors relative font-medium",
-            pathname.startsWith("/settings")
-              ? "bg-sidebar-accent text-sidebar-accent-foreground font-semibold"
-              : "text-sidebar-foreground/75 hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground",
-            collapsed && "justify-center px-0"
-          )}
-          title={collapsed ? settingsItem.label : undefined}
-        >
-          <Settings className="w-4 h-4 shrink-0" />
-          {!collapsed && <span className="truncate flex-1">Settings</span>}
-        </Link>
+        {(() => {
+          const settingsActive = pathname.startsWith("/settings");
+          const isSettingsAnimating = animatingRoute === settingsItem.to;
+          const handleSettingsClick = () => {
+            if (!settingsActive) {
+              triggerNavAnimation(settingsItem.to);
+            }
+          };
+
+          return (
+            <Link
+              to={settingsItem.to}
+              onClick={handleSettingsClick}
+              className={cn(
+                "group flex items-center gap-2.5 rounded-md px-2 py-1.5 text-[13px] transition-colors relative font-medium",
+                settingsActive
+                  ? "bg-sidebar-accent text-sidebar-accent-foreground font-semibold"
+                  : "nav-item-inactive text-sidebar-foreground/75 hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground active:scale-[0.98]",
+                collapsed && "justify-center px-0"
+              )}
+              title={collapsed ? settingsItem.label : undefined}
+            >
+              <Settings className={cn("w-4 h-4 shrink-0 transition-transform icon-settings", settingsActive && "nav-icon-active", isSettingsAnimating && "nav-icon-animating")} />
+              {!collapsed && <span className="truncate flex-1">Settings</span>}
+            </Link>
+          );
+        })()}
       </div>
 
       <button
@@ -166,38 +225,68 @@ export function AppSidebar() {
 
 export function MobileNav({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
   const pathname = useRouterState({ select: s => s.location.pathname });
+  const { animatingRoute, triggerNavAnimation } = useNavAnimation();
+  const [workJustEntered, setWorkJustEntered] = useState(false);
+  const prevPathnameRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const isWork = pathname === "/work" || pathname.startsWith("/work");
+    const wasWork = prevPathnameRef.current === "/work" || (prevPathnameRef.current !== null && prevPathnameRef.current.startsWith("/work"));
+
+    if (isWork && !wasWork) {
+      setWorkJustEntered(true);
+      const timer = setTimeout(() => {
+        setWorkJustEntered(false);
+      }, 480);
+      return () => clearTimeout(timer);
+    } else if (!isWork) {
+      setWorkJustEntered(false);
+    }
+    prevPathnameRef.current = pathname;
+  }, [pathname]);
+
   return (
     <>
       {open && <div className="md:hidden fixed inset-0 z-40 bg-black/40 backdrop-blur-xs" onClick={() => onOpenChange(false)} />}
       <aside
         className={cn(
-          "md:hidden fixed inset-y-0 left-0 z-50 w-72 max-w-[80vw] bg-sidebar text-sidebar-foreground border-r flex flex-col pt-safe pb-safe transition-transform duration-200 ease-in-out touch-scrolling",
+          "md:hidden fixed inset-y-0 left-0 z-50 w-72 max-w-[80vw] bg-sidebar text-sidebar-foreground border-r flex flex-col pt-safe pb-safe transition-transform duration-200 ease-in-out touch-scrolling overflow-hidden",
           open ? "translate-x-0" : "-translate-x-full"
         )}
       >
-        <div className="h-14 flex items-center gap-2.5 px-4 border-b">
+        <div className="h-14 flex items-center gap-2.5 px-4 border-b shrink-0">
           <div className="w-7 h-7 rounded-md bg-primary/15 border border-primary/30 grid place-items-center text-primary text-xs font-bold">R</div>
           <span className="text-base font-semibold tracking-tight">Roost</span>
         </div>
-        <nav className="flex-1 py-3 px-2.5 space-y-1 overflow-y-auto">
+        <nav className="flex-1 py-2 px-2.5 space-y-1 overflow-y-auto">
           {nav.map(item => {
             const active = pathname === item.to || (item.to !== "/" && pathname.startsWith(item.to));
+            const isAnimating = animatingRoute === item.to || (item.to === "/work" && workJustEntered);
             const Icon = item.icon;
+            const motionClass = getIconMotionClass(item.to);
+
+            const handleClick = () => {
+              if (!active) {
+                triggerNavAnimation(item.to);
+              }
+              onOpenChange(false);
+            };
+
             return (
               <Link
                 key={item.to}
                 to={item.to}
-                onClick={() => onOpenChange(false)}
+                onClick={handleClick}
                 className={cn(
-                  "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm min-h-[44px] transition-colors touch-target",
-                  active ? "bg-sidebar-accent text-sidebar-accent-foreground font-medium"
-                    : "text-sidebar-foreground/80 hover:bg-sidebar-accent/60 active:bg-sidebar-accent/80"
+                  "flex items-center gap-3 rounded-lg px-3 py-2 text-sm min-h-[40px] transition-colors touch-target",
+                  active
+                    ? "bg-sidebar-accent text-sidebar-accent-foreground font-medium"
+                    : "nav-item-inactive text-sidebar-foreground/80 hover:bg-sidebar-accent/60 active:scale-[0.98]"
                 )}
               >
-                <Icon className="w-4.5 h-4.5 shrink-0" />
+                <Icon className={cn("w-4.5 h-4.5 shrink-0 transition-transform", motionClass, active && "nav-icon-active", isAnimating && "nav-icon-animating")} />
                 <span className="truncate flex-1">{item.label}</span>
                 {item.to === "/chat" && <ChatUnreadBadge collapsed={false} />}
-                {item.to === "/notifications" && <NotificationUnreadBadge collapsed={false} />}
               </Link>
             );
           })}

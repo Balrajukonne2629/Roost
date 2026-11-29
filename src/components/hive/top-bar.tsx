@@ -1,11 +1,11 @@
 import { Bell, Command, LogOut, Menu, Moon, Search, Settings, Sun, User } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { useTheme } from "@/lib/theme";
 import { Button } from "@/components/ui/button";
 import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { colorForId, initialsFromName, useAuth } from "@/lib/auth";
 import { ProfileDialog } from "./profile-dialog";
 import { UniversalSearchDialog } from "./universal-search-dialog";
@@ -68,8 +68,51 @@ export function TopBar({ onOpenMobileNav }: { onOpenMobileNav?: () => void } = {
   const [open, setOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const navigate = useNavigate();
+  const routerState = useRouterState();
+  const pathname = routerState.location.pathname;
+  const isNotificationsActive = pathname === "/notifications" || pathname.startsWith("/notifications");
   const { user, profile, signOut } = useAuth();
   const { unreadCount } = useNotifications();
+  const [isBellRinging, setIsBellRinging] = useState(false);
+  const [isBellClickLift, setIsBellClickLift] = useState(false);
+  const prevUnreadRef = useRef<number | null>(null);
+  const ringTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const liftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const triggerBellRing = () => {
+    if (ringTimerRef.current) clearTimeout(ringTimerRef.current);
+    setIsBellRinging(true);
+    ringTimerRef.current = setTimeout(() => {
+      setIsBellRinging(false);
+      ringTimerRef.current = null;
+    }, 400);
+  };
+
+  const handleNotificationClick = () => {
+    if (!isNotificationsActive && !isBellRinging) {
+      if (liftTimerRef.current) clearTimeout(liftTimerRef.current);
+      setIsBellClickLift(true);
+      liftTimerRef.current = setTimeout(() => {
+        setIsBellClickLift(false);
+        liftTimerRef.current = null;
+      }, 240);
+    }
+    navigate({ to: "/notifications" });
+  };
+
+  useEffect(() => {
+    if (prevUnreadRef.current !== null && unreadCount > prevUnreadRef.current) {
+      triggerBellRing();
+    }
+    prevUnreadRef.current = unreadCount;
+  }, [unreadCount]);
+
+  useEffect(() => {
+    return () => {
+      if (ringTimerRef.current) clearTimeout(ringTimerRef.current);
+      if (liftTimerRef.current) clearTimeout(liftTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
@@ -111,8 +154,26 @@ export function TopBar({ onOpenMobileNav }: { onOpenMobileNav?: () => void } = {
         <div className="flex items-center gap-2.5">
           <DesktopLiveSessionPill />
 
-          <Button variant="ghost" size="icon" onClick={() => navigate({ to: "/notifications" })} className="h-9 w-9 rounded-lg border bg-background/50 hover:bg-muted relative" title="Notifications">
-            <Bell className="w-4 h-4" />
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={handleNotificationClick}
+            className="h-9 w-9 rounded-lg border bg-background/50 hover:bg-muted relative"
+            title="Notifications"
+          >
+            <Bell
+              fill={isNotificationsActive ? "currentColor" : "none"}
+              className={cn(
+                "w-4 h-4 icon-bell-settled",
+                isBellRinging
+                  ? "icon-bell-ringing"
+                  : isNotificationsActive
+                  ? "icon-bell-active-route"
+                  : isBellClickLift
+                  ? "icon-bell-lift"
+                  : ""
+              )}
+            />
             {unreadCount > 0 && (
               <span className="w-2 h-2 bg-emerald-500 rounded-full absolute top-1.5 right-1.5 border border-background" />
             )}
@@ -227,10 +288,21 @@ export function TopBar({ onOpenMobileNav }: { onOpenMobileNav?: () => void } = {
               <Button
                 variant="ghost"
                 size="icon"
-                onClick={() => navigate({ to: "/notifications" })}
+                onClick={handleNotificationClick}
                 className="w-11 h-11 rounded-[14px] bg-muted/50 border border-border flex items-center justify-center text-foreground relative hover:bg-muted transition-colors focus:outline-none touch-target"
               >
-                <Bell className="w-5 h-5" />
+                <Bell
+                  className={cn(
+                    "w-5 h-5 icon-bell-settled",
+                    isBellRinging
+                      ? "icon-bell-ringing"
+                      : isNotificationsActive
+                      ? "icon-bell-active-route"
+                      : isBellClickLift
+                      ? "icon-bell-lift"
+                      : ""
+                  )}
+                />
                 {unreadCount > 0 && (
                   <span className="w-2 h-2 bg-emerald-500 rounded-full absolute top-[12px] right-[12px] border border-card" />
                 )}

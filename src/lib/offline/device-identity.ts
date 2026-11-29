@@ -7,6 +7,7 @@
  */
 
 import { getStorageAdapter } from "./platform-storage.adapter";
+import { getAppVersion } from "../version";
 
 export type DevicePlatform = "android" | "desktop" | "web" | "unknown";
 
@@ -67,7 +68,7 @@ export function getDeviceMetadata(): DeviceMetadata {
   const meta: DeviceMetadata = {
     deviceId: getDeviceId(),
     platform: detectDevicePlatform(),
-    appVersion: "2.1.0",
+    appVersion: getAppVersion(),
     createdAt: new Date().toISOString(),
   };
 

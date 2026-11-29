@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useNavigate, useSearch } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
 import { Send, Paperclip, Smile, X, Reply, Pin, PinOff, Pencil, Trash2, Copy, MoreHorizontal, Search, Download, Image as ImageIcon, FileText, Check, ArrowLeft, Loader2, MessageSquare } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -13,9 +13,22 @@ import { EmojiPicker } from "@/components/hive/emoji-picker";
 import { useChat, type ChatMessage, type ChatAttachment } from "@/lib/chat";
 import { useAuth, initialsFromName, colorForId } from "@/lib/auth";
 import { useLiveSessions, type Member } from "@/lib/live-sessions";
+import { AnnouncementsPage } from "./announcements";
+import { Megaphone } from "lucide-react";
+
+interface ChatSearch {
+  tab?: "chat" | "announcements";
+  [key: string]: unknown;
+}
 
 export const Route = createFileRoute("/chat")({
-  head: () => ({ meta: [{ title: "Team Chat · Roost" }, { name: "description", content: "Realtime team chat, replies, reactions, and file sharing." }] }),
+  validateSearch: (search: Record<string, unknown>): ChatSearch => {
+    return {
+      ...search,
+      tab: search.tab === "announcements" ? "announcements" : "chat",
+    };
+  },
+  head: () => ({ meta: [{ title: "Team Chat · Roost" }, { name: "description", content: "Realtime team chat, announcements, replies, reactions, and file sharing." }] }),
   component: ChatPage,
 });
 
@@ -85,6 +98,22 @@ function renderContent(content: string, members: Member[], meId: string | null) 
 }
 
 function ChatPage() {
+  const search = useSearch({ from: "/chat" });
+  const navigate = useNavigate({ from: "/chat" });
+  const [activeTab, setActiveTab] = useState<"chat" | "announcements">(() =>
+    search.tab === "announcements" ? "announcements" : "chat"
+  );
+
+  useEffect(() => {
+    setActiveTab(search.tab === "announcements" ? "announcements" : "chat");
+  }, [search.tab]);
+
+  const selectTab = (tab: "chat" | "announcements") => {
+    setActiveTab(tab);
+    setMobileOpen(true);
+    void navigate({ search: (prev: Record<string, unknown>) => ({ ...prev, tab }) });
+  };
+
   const { user } = useAuth();
   const { members, me } = useLiveSessions();
   const chat = useChat();
@@ -117,11 +146,13 @@ function ChatPage() {
 
   // Mark read when viewing chat
   useEffect(() => {
-    void chat.markRead();
-    const iv = setInterval(() => { void chat.markRead(); }, 15_000);
-    return () => clearInterval(iv);
+    if (activeTab === "chat") {
+      void chat.markRead();
+      const iv = setInterval(() => { void chat.markRead(); }, 15_000);
+      return () => clearInterval(iv);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chat.messages.length]);
+  }, [chat.messages.length, activeTab]);
 
   // Autoscroll to bottom on new messages
   const scrollerRef = useRef<HTMLDivElement | null>(null);
@@ -164,12 +195,16 @@ function ChatPage() {
         )}
       >
         <div className="h-11 px-3 flex items-center justify-between border-b">
-          <div className="text-[13px] font-semibold tracking-tight">Conversations</div>
+          <div className="text-[13px] font-semibold tracking-tight">Channels & Updates</div>
         </div>
-        <div className="p-2 space-y-1 overflow-y-auto flex-1">
+        <div className="p-2 space-y-1.5 overflow-y-auto flex-1">
+          {/* Team Chat Channel Button */}
           <button
-            onClick={() => setMobileOpen(true)}
-            className="w-full text-left hive-card p-3 hover:border-primary/40 hover:bg-accent/40 transition-colors flex items-start gap-2.5"
+            onClick={() => selectTab("chat")}
+            className={cn(
+              "w-full text-left hive-card p-3 hover:border-primary/40 hover:bg-accent/40 transition-colors flex items-start gap-2.5",
+              activeTab === "chat" && "border-primary/40 bg-accent/30 ring-1 ring-primary/20"
+            )}
           >
             <div className="w-9 h-9 rounded-lg bg-primary/15 text-primary border border-primary/25 grid place-items-center shrink-0">
               <MessageSquare className="w-4 h-4" />
@@ -195,10 +230,50 @@ function ChatPage() {
               </div>
             </div>
           </button>
+
+          {/* Announcements Channel Button */}
+          <button
+            onClick={() => selectTab("announcements")}
+            className={cn(
+              "w-full text-left hive-card p-3 hover:border-primary/40 hover:bg-accent/40 transition-colors flex items-start gap-2.5",
+              activeTab === "announcements" && "border-primary/40 bg-accent/30 ring-1 ring-primary/20"
+            )}
+          >
+            <div className="w-9 h-9 rounded-lg bg-amber-500/15 text-amber-600 border border-amber-500/25 grid place-items-center shrink-0">
+              <Megaphone className="w-4 h-4" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-[13px] font-medium truncate">Announcements</div>
+              </div>
+              <div className="text-[11.5px] text-muted-foreground truncate mt-0.5">
+                Workspace notices & pinned posts
+              </div>
+            </div>
+          </button>
         </div>
       </aside>
 
-      {/* Right panel */}
+      {/* Right panel: Announcements View */}
+      {activeTab === "announcements" ? (
+        <section className={cn("flex-1 min-w-0 flex flex-col overflow-y-auto", mobileOpen ? "flex" : "hidden sm:flex")}>
+          <div className="h-11 px-3 border-b flex items-center gap-2 shrink-0 bg-background/80 backdrop-blur-xs sticky top-0 z-10">
+            <Button variant="ghost" size="icon" className="h-7 w-7 sm:hidden" onClick={() => setMobileOpen(false)}>
+              <ArrowLeft className="w-4 h-4" />
+            </Button>
+            <div className="flex-1 min-w-0">
+              <div className="text-[13px] font-semibold tracking-tight truncate">Announcements</div>
+              <div className="text-[10.5px] text-muted-foreground truncate">
+                Official workspace posts and updates
+              </div>
+            </div>
+          </div>
+          <div className="flex-1">
+            <AnnouncementsPage />
+          </div>
+        </section>
+      ) : (
+      /* Right panel: Team Chat View */
       <section className={cn("flex-1 min-w-0 flex-col", mobileOpen ? "flex" : "hidden sm:flex")}>
         {/* Header */}
         <div className="h-11 px-3 border-b flex items-center gap-2">
@@ -327,6 +402,7 @@ function ChatPage() {
           onCancelEdit={() => setEditing(null)}
         />
       </section>
+      )}
 
       <AlertDialog open={!!confirmDelete} onOpenChange={(o) => !o && setConfirmDelete(null)}>
         <AlertDialogContent>

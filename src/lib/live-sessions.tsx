@@ -10,7 +10,7 @@ import { calculateIndividualStreak, calculateTeamStreak, calculateTodayFocusSeco
 import { cleanActivityDisplayName, normalizeActivityKey } from "@/lib/activity-normalization";
 import { roostWidgetBridge } from "@/lib/services/roost-widget-bridge";
 import { timerNotificationService } from "@/lib/services/timer-notification.service";
-import { calcFocusSeconds, isSessionExpired, MAX_FOCUS_SECONDS } from "@/lib/session-lifecycle";
+import { calcFocusSeconds, isSessionExpired, MAX_FOCUS_SECONDS, generateDeterministicSessionId } from "@/lib/session-lifecycle";
 import { notificationService } from "@/lib/services/notification.service";
 import { platformNotificationScheduler } from "@/lib/services/platform-notification-scheduler";
 import { SessionSummaryDialog } from "@/components/hive/session-summary-dialog";
@@ -32,6 +32,7 @@ export interface LiveSessionRow {
   subject: string;
   session_start: string | null;
   break_start: string | null;
+  accumulated_break_seconds?: number;
   today_hours: number;
   streak: number;
   notes: string | null;
@@ -49,6 +50,7 @@ export interface Member {
   subject: string;
   session_start: string | null;
   break_start: string | null;
+  accumulated_break_seconds?: number;
   today_hours: number;
   streak: number;
   online: boolean;
@@ -128,6 +130,15 @@ export function LiveSessionsProvider({ children }: { children: ReactNode }) {
           weekly_goal_hours: 28,
           timezone: "Asia/Kolkata",
         }];
+      } else if (profileList.length > 0) {
+        // Guarantee uniqueness of profiles by id to prevent duplicate keys in members list
+        const profileMap = new Map<string, Profile>();
+        for (const prof of profileList) {
+          if (!profileMap.has(prof.id)) {
+            profileMap.set(prof.id, prof);
+          }
+        }
+        profileList = Array.from(profileMap.values());
       }
       setProfiles(profileList);
       if (s.data) setSessions(s.data as unknown as LiveSessionRow[]);
@@ -155,10 +166,12 @@ export function LiveSessionsProvider({ children }: { children: ReactNode }) {
           }
         }
         setStudySessions(cleanSessions);
-        if (dupIds.length > 0 && user) {
+        // Only run remote deletion if explicitly authenticated, deduplicated, and guarded against repeated firing
+        if (dupIds.length > 0 && user?.id) {
           console.warn("[LiveSessionsProvider] Cleaning up duplicate legacy sessions:", dupIds);
+          // Delete only rows belonging to the current user to honor RLS own-row policy
           for (const dId of dupIds) {
-            void supabase.from("study_sessions").delete().eq("id", dId);
+            void supabase.from("study_sessions").delete().eq("id", dId).eq("user_id", user.id);
           }
         }
       }
@@ -337,7 +350,9 @@ export function LiveSessionsProvider({ children }: { children: ReactNode }) {
       }
     }
 
+    const deterministicId = generateDeterministicSessionId(id, rest.started_at);
     const sessionPayload = {
+      id: deterministicId,
       user_id: id,
       subject: finalSubject || "Untagged",
       ...rest,
@@ -357,16 +372,18 @@ export function LiveSessionsProvider({ children }: { children: ReactNode }) {
           await supabase.from("study_activities").update({ last_used_at: new Date().toISOString() }).eq("id", finalActivityId);
         }
       } catch (err: any) {
+        if (err?.name === "ConflictError" || err?.message?.includes("CONFLICT")) {
+          console.error("[STUDY_TIMER_TRACE] Step 6 FATAL CONFLICT: Not enqueuing to offline cache:", err);
+          throw err;
+        }
         console.warn("[STUDY_TIMER_TRACE] Step 6 NETWORK FALLBACK: ssRepo.create() failed, persisting to offline queue", err);
-        const localId = `local-session-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`;
-        const localSession = { id: localId, created_at: new Date().toISOString(), ...sessionPayload };
+        const localSession = { created_at: new Date().toISOString(), ...sessionPayload };
         saveOfflineStudySession(localSession);
         syncQueueManager.enqueue("study_session", "create", sessionPayload as Record<string, unknown>);
       }
     } else {
       console.log("[STUDY_TIMER_TRACE] Step 6 (Offline Mode): Saving to offline cache & sync queue");
-      const localId = `local-session-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`;
-      const localSession = { id: localId, created_at: new Date().toISOString(), ...sessionPayload };
+      const localSession = { created_at: new Date().toISOString(), ...sessionPayload };
 
       saveOfflineStudySession(localSession);
       syncQueueManager.enqueue("study_session", "create", sessionPayload as Record<string, unknown>);
@@ -402,6 +419,7 @@ export function LiveSessionsProvider({ children }: { children: ReactNode }) {
         subject: s?.subject ?? "—",
         session_start: s?.session_start ?? null,
         break_start: s?.break_start ?? null,
+        accumulated_break_seconds: s?.accumulated_break_seconds ?? 0,
         today_hours: getTodayHoursForUser(p.id),
         streak: getStreakForUser(p.id),
         online,
@@ -469,7 +487,34 @@ export function LiveSessionsProvider({ children }: { children: ReactNode }) {
   // Reconcile and adopt session state from native Android widget if started/updated outside app
   const reconcileWidgetState = useCallback(async () => {
     if (!user) return;
+    if (isStoppingTimerRef.current) return;
     if (Date.now() - lastLocalActionRef.current < 3000) return;
+
+    // 1. Drain pending finalized session from Android widget if stopped outside the app
+    try {
+      const pending = await roostWidgetBridge.getPendingFinalizedSession();
+      if (pending && pending.hasPending && pending.sessionJson) {
+        const data = JSON.parse(pending.sessionJson);
+        if (data.userId && data.started_at && data.focus_seconds != null) {
+          const canonicalId = generateDeterministicSessionId(data.userId, data.started_at);
+          await ssRepo.create({
+            id: canonicalId,
+            user_id: data.userId,
+            subject: data.subject || "Study Session",
+            started_at: data.started_at,
+            ended_at: data.ended_at || new Date().toISOString(),
+            focus_seconds: data.focus_seconds,
+            break_seconds: data.break_seconds || 0,
+            session_outcome: "completed",
+          });
+          await roostWidgetBridge.clearPendingFinalizedSession();
+          await updateMine({ status: "online", session_start: null, break_start: null });
+        }
+      }
+    } catch (handoffErr) {
+      console.warn("[LiveSessions] Widget handoff error:", handoffErr);
+    }
+
     try {
       const widgetState = await roostWidgetBridge.getWidgetSessionState();
       if (!widgetState) return;
@@ -478,8 +523,8 @@ export function LiveSessionsProvider({ children }: { children: ReactNode }) {
       const isWidgetActive = widgetState.status === "studying" || widgetState.status === "paused";
       const isAppActive = currentSession?.status === "studying" || currentSession?.status === "paused" || currentSession?.status === "coding" || currentSession?.status === "reading";
 
-      if (isWidgetActive) {
-        const widgetStartMs = widgetState.sessionStart ? new Date(widgetState.sessionStart).getTime() : 0;
+      if (isWidgetActive && widgetState.sessionStart) {
+        const widgetStartMs = new Date(widgetState.sessionStart).getTime();
         const appStartMs = currentSession?.session_start ? new Date(currentSession.session_start).getTime() : 0;
 
         let lastStoppedMs = 0;
@@ -505,7 +550,7 @@ export function LiveSessionsProvider({ children }: { children: ReactNode }) {
           await updateMine({
             status: widgetState.status as LiveStatus,
             subject: widgetState.subject || "Study Session",
-            session_start: widgetState.sessionStart || new Date().toISOString(),
+            session_start: widgetState.sessionStart,
             break_start: widgetState.breakStart || null,
           });
 
@@ -634,7 +679,8 @@ export function LiveSessionsProvider({ children }: { children: ReactNode }) {
     await updateMine({
       status: "studying",
       break_start: null,
-    });
+      accumulated_break_seconds: newAccum,
+    } as any);
     void timerNotificationService.updateSession("running", session?.subject || "Study Session", 0);
     void roostWidgetBridge.syncSession("studying", session?.subject || "Study Session", session?.session_start, null, newAccum);
   }, [session, updateMine, user?.id]);
@@ -647,6 +693,7 @@ export function LiveSessionsProvider({ children }: { children: ReactNode }) {
   const stopTimer = useCallback(async () => {
     if (isStoppingTimerRef.current) return;
     isStoppingTimerRef.current = true;
+    lastLocalActionRef.current = Date.now();
     try {
       const id = meIdRef.current || user?.id || session?.user_id;
       const rawSession = session;
@@ -722,7 +769,8 @@ export function LiveSessionsProvider({ children }: { children: ReactNode }) {
           } catch {}
         }
 
-        // Optimistically clear local live session immediately so the timer stops ticking in the UI on first click
+        const nowIso = new Date().toISOString();
+        // Optimistically clear local live session immediately with updated_at so timer stops ticking and stale realtime events are ignored
         setSessions((prev) =>
           prev.map((s) =>
             s.user_id === id
@@ -734,10 +782,14 @@ export function LiveSessionsProvider({ children }: { children: ReactNode }) {
                   break_start: null,
                   today_hours: Number((base + focusHours).toFixed(4)),
                   notes: null,
+                  updated_at: nowIso,
                 }
               : s
           )
         );
+
+        // Immediately sync online status to Android native widget
+        void roostWidgetBridge.syncSession("online", "—", null, null, 0);
 
         // 1. Authoritative persistence FIRST
         await logStudySession(immutableSnapshot);
@@ -817,9 +869,14 @@ export function LiveSessionsProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  // On every foreground re-entry, check if an active session exceeded 6 hours
+  // On hydration completion and every foreground re-entry, check if an active session exceeded 6 hours
   useEffect(() => {
-    void checkAndAutoFinalize();
+    if (ready && session?.session_start) {
+      void checkAndAutoFinalize();
+    }
+  }, [ready, session?.session_start, session?.status, checkAndAutoFinalize]);
+
+  useEffect(() => {
     const onFg = () => void checkAndAutoFinalize();
     document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") onFg(); });
     window.addEventListener("focus", onFg);

@@ -485,6 +485,7 @@ export type Database = {
           break_seconds: number
           checkpoint_seconds: number | null
           created_at: string
+          edited_at?: string | null
           ended_at: string | null
           focus_seconds: number
           id: string
@@ -500,6 +501,7 @@ export type Database = {
           break_seconds?: number
           checkpoint_seconds?: number | null
           created_at?: string
+          edited_at?: string | null
           ended_at?: string | null
           focus_seconds?: number
           id?: string
@@ -515,6 +517,7 @@ export type Database = {
           break_seconds?: number
           checkpoint_seconds?: number | null
           created_at?: string
+          edited_at?: string | null
           ended_at?: string | null
           focus_seconds?: number
           id?: string

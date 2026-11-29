@@ -1,6 +1,6 @@
 import { motion } from "framer-motion";
 import { useEffect, useRef, useState } from "react";
-import { Play, Pause, Square, Coffee, RotateCcw, Wifi, Target, Clock, X } from "lucide-react";
+import { Play, Pause, Square, Coffee, RotateCcw, Wifi, Target, Clock, X, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -12,6 +12,7 @@ import { useAuth } from "@/lib/auth";
 import { toast } from "sonner";
 import { getMemberSessionMs, getMemberCurrentTodayHours } from "@/lib/analytics-engine";
 import { ActivityPickerDialog } from "./activity-picker-dialog";
+import { SessionEditorDialog } from "./session-editor-dialog";
 import { timerNotificationService } from "@/lib/services/timer-notification.service";
 import { notificationService } from "@/lib/services/notification.service";
 import { Capacitor } from "@capacitor/core";
@@ -69,6 +70,14 @@ export function StudyTimer() {
   // Protection against rapid duplicate stop actions
   const [isStopping, setIsStopping] = useState<boolean>(false);
   const isStoppingRef = useRef<boolean>(false);
+  // Manual session creation/editing
+  const [manualDialogOpen, setManualDialogOpen] = useState<boolean>(false);
+
+  const status = me?.status ?? "offline";
+  const isRunning = status === "studying" || status === "coding" || status === "reading";
+  const isBreak = status === "break";
+  const isPaused = status === "paused";
+  const isActive = isRunning || isBreak || isPaused;
 
   useEffect(() => {
     const i = setInterval(() => {
@@ -119,20 +128,8 @@ export function StudyTimer() {
     } catch {}
   }, [me?.user_id, session?.session_start]);
 
-  const status = me?.status ?? "offline";
-  const isRunning = status === "studying" || status === "coding" || status === "reading";
-  const isBreak = status === "break";
-  const isPaused = status === "paused";
-  const isActive = isRunning || isBreak || isPaused;
-
   // Synchronize persistent notification with study timer state
   useEffect(() => {
-    timerNotificationService.setActionHandler((act) => {
-      if (act === "pause") pause();
-      else if (act === "resume") resume();
-      else if (act === "stop") stop();
-    });
-
     if (!isActive || !session?.session_start) {
       timerNotificationService.dismiss();
       return;
@@ -140,22 +137,25 @@ export function StudyTimer() {
 
     const sessionName = session.subject || subject || "Study Session";
     const startedAt = new Date(session.session_start).getTime();
-    const currentElapsed = Math.floor((Date.now() - startedAt) / 1000);
+    const getNetFocus = () => {
+      const acc = getAccumulatedBreakSeconds();
+      const bstart = (isPaused || isBreak) && session.break_start ? new Date(session.break_start).getTime() : 0;
+      return calcFocusSeconds(startedAt, Date.now(), acc, bstart);
+    };
 
     let timerStatus: "running" | "paused" | "break" = "running";
     if (isPaused) timerStatus = "paused";
     else if (isBreak) timerStatus = "break";
 
-    timerNotificationService.updateSession(timerStatus, sessionName, currentElapsed);
+    timerNotificationService.updateSession(timerStatus, sessionName, getNetFocus());
 
     const interval = setInterval(() => {
-      const sec = Math.floor((Date.now() - startedAt) / 1000);
-      timerNotificationService.updateSession(timerStatus, sessionName, sec);
+      timerNotificationService.updateSession(timerStatus, sessionName, getNetFocus());
     }, 5000);
 
     return () => clearInterval(interval);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isActive, isRunning, isPaused, isBreak, session?.session_start, session?.subject, subject]);
+  }, [isActive, isRunning, isPaused, isBreak, session?.session_start, session?.break_start, session?.subject, subject]);
 
   const getAccumulatedBreakSeconds = (): number => {
     if (typeof window === "undefined" || !me?.user_id) return 0;
@@ -452,6 +452,11 @@ export function StudyTimer() {
         onCancel={() => setPickerOpen(false)}
       />
 
+      <SessionEditorDialog
+        open={manualDialogOpen}
+        onOpenChange={setManualDialogOpen}
+      />
+
       {/* Custom Checkpoint Dialog */}
       <Dialog open={customDialogOpen} onOpenChange={setCustomDialogOpen}>
         <DialogContent className="max-w-xs p-4 rounded-2xl">
@@ -584,6 +589,9 @@ export function StudyTimer() {
               </Button>
               <Button onClick={() => setPickerOpen(true)} variant="outline" size="sm" className="gap-1.5">
                 Choose saved activity…
+              </Button>
+              <Button onClick={() => setManualDialogOpen(true)} variant="ghost" size="sm" className="gap-1.5 text-muted-foreground hover:text-foreground">
+                <Plus className="w-3.5 h-3.5" /> Log past session
               </Button>
             </div>
           </div>

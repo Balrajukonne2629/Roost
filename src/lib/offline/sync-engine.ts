@@ -8,9 +8,21 @@
 import { useEffect, useState } from "react";
 import { networkStatusService } from "./use-network-status";
 import { syncQueueManager, type SyncQueueItem } from "./sync-queue.model";
-import { studySessionsRepository, type StudySessionInsert } from "@/lib/repositories/study-sessions.repository";
-import { tasksRepository, type TaskInsert, type TaskUpdate } from "@/lib/repositories/tasks.repository";
-import { calendarEventsRepository, type CalendarEventInsert, type CalendarEventUpdate } from "@/lib/repositories/calendar-events.repository";
+import {
+  studySessionsRepository,
+  type StudySessionInsert,
+  type StudySessionUpdate,
+} from "@/lib/repositories/study-sessions.repository";
+import {
+  tasksRepository,
+  type TaskInsert,
+  type TaskUpdate,
+} from "@/lib/repositories/tasks.repository";
+import {
+  calendarEventsRepository,
+  type CalendarEventInsert,
+  type CalendarEventUpdate,
+} from "@/lib/repositories/calendar-events.repository";
 import { recordSyncEvent } from "./sync-history";
 import { resolveConflict } from "./conflict-resolver";
 
@@ -125,7 +137,12 @@ class SyncEngine {
           });
         } else {
           this.failedItems++;
-          syncQueueManager.incrementRetry(item.id, errMsg || "Failed to process sync operation");
+          // Fatal ConflictError: permanently dead-letter immediately to preserve payload without wasteful retry
+          if (errMsg?.includes("CONFLICT_PAYLOAD_MISMATCH") || errMsg?.includes("ConflictError")) {
+            syncQueueManager.markDeadLetter(item.id, errMsg);
+          } else {
+            syncQueueManager.incrementRetry(item.id, errMsg || "Failed to process sync operation");
+          }
           recordSyncEvent({
             timestamp: new Date().toISOString(),
             entity: item.entityType,
@@ -154,6 +171,18 @@ class SyncEngine {
     if (item.operation === "create") {
       await studySessionsRepository.create(item.payload as unknown as StudySessionInsert);
       return true;
+    } else if (item.operation === "update") {
+      const { id, ...patch } = item.payload;
+      if (id && typeof id === "string") {
+        await studySessionsRepository.update(id, patch as StudySessionUpdate);
+        return true;
+      }
+    } else if (item.operation === "delete") {
+      const { id } = item.payload;
+      if (id && typeof id === "string") {
+        await studySessionsRepository.delete(id);
+        return true;
+      }
     }
     return false;
   }
@@ -193,7 +222,11 @@ class SyncEngine {
         // Conflict check against remote version
         const remote = await calendarEventsRepository.getById(id);
         if (remote) {
-          resolveConflict("calendar_event", { id, ...patch } as { id: string; updated_at?: string }, remote);
+          resolveConflict(
+            "calendar_event",
+            { id, ...patch } as { id: string; updated_at?: string },
+            remote,
+          );
         }
         await calendarEventsRepository.update(id, patch as CalendarEventUpdate);
         return true;

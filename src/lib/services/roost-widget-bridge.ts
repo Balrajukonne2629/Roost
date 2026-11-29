@@ -8,6 +8,7 @@
 
 import { Capacitor, registerPlugin } from "@capacitor/core";
 import { supabase } from "@/integrations/supabase/client";
+import { MAX_FOCUS_SECONDS } from "@/lib/session-lifecycle";
 
 export interface WidgetBreakdownItem {
   name: string;
@@ -59,6 +60,8 @@ interface IRoostWidgetPlugin {
   }): Promise<{ success: boolean }>;
 
   getWidgetSessionState(): Promise<WidgetSessionState>;
+  getPendingFinalizedSession(): Promise<{ hasPending: boolean; sessionJson?: string }>;
+  clearPendingFinalizedSession(): Promise<{ success: boolean }>;
 }
 
 const NativeWidgetPlugin = registerPlugin<IRoostWidgetPlugin>("RoostWidget");
@@ -122,7 +125,7 @@ class RoostWidgetBridge {
       const totalSec = breakdownItems.reduce((acc, item) => acc + item.totalFocusSeconds, 0);
       const formattedBreakdown: WidgetBreakdownItem[] = breakdownItems.map((item) => ({
         name: item.name,
-        totalFocusSeconds: item.totalFocusSeconds,
+        totalFocusSeconds: Math.min(MAX_FOCUS_SECONDS, item.totalFocusSeconds),
         sessionCount: item.sessionCount,
         percent: totalSec > 0 ? Math.round((item.totalFocusSeconds / totalSec) * 100) : 0,
       }));
@@ -155,6 +158,26 @@ class RoostWidgetBridge {
       return null;
     }
   }
+
+  public async getPendingFinalizedSession(): Promise<{ hasPending: boolean; sessionJson?: string } | null> {
+    if (!this.isNative) return null;
+    try {
+      return await NativeWidgetPlugin.getPendingFinalizedSession();
+    } catch (err) {
+      console.warn("[RoostWidgetBridge] getPendingFinalizedSession failed:", err);
+      return null;
+    }
+  }
+
+  public async clearPendingFinalizedSession(): Promise<void> {
+    if (!this.isNative) return;
+    try {
+      await NativeWidgetPlugin.clearPendingFinalizedSession();
+    } catch (err) {
+      console.warn("[RoostWidgetBridge] clearPendingFinalizedSession failed:", err);
+    }
+  }
 }
 
 export const roostWidgetBridge = new RoostWidgetBridge();
+

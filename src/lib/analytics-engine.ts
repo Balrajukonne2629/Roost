@@ -4,6 +4,7 @@ import {
   normalizeActivityKey,
   isEquivalentActivity,
 } from "./activity-normalization";
+import { calcFocusSeconds, MAX_FOCUS_SECONDS } from "./session-lifecycle";
 
 export {
   cleanActivityDisplayName,
@@ -357,26 +358,23 @@ export function getMemberSessionMs(m: any, now: number, currentUserId: string, c
   const isSessionActive = m.status === "studying" || m.status === "coding" || m.status === "reading" || m.status === "break" || m.status === "paused";
   if (!isSessionActive || !m.session_start) return 0;
 
-  const totalElapsedMs = now - new Date(m.session_start).getTime();
-  if (m.user_id === currentUserId) {
-    let accumulatedBreakSec = 0;
-    if (typeof window !== "undefined") {
-      try {
-        const val = localStorage.getItem(`roost_break_sec_${m.user_id}`);
-        accumulatedBreakSec = val ? parseInt(val, 10) || 0 : 0;
-      } catch {}
-    }
-    const breakStart = currentBreakStart || m.break_start;
-    const currentBreakMs = (m.status === "break" || m.status === "paused") && breakStart
-      ? Math.max(0, now - new Date(breakStart).getTime())
-      : 0;
-    return Math.max(0, totalElapsedMs - (accumulatedBreakSec * 1000) - currentBreakMs);
-  } else {
-    const currentBreakMs = (m.status === "break" || m.status === "paused") && m.break_start
-      ? Math.max(0, now - new Date(m.break_start).getTime())
-      : 0;
-    return Math.max(0, totalElapsedMs - currentBreakMs);
+  const startMs = new Date(m.session_start).getTime();
+  let accumulatedBreakSec = Number(m.accumulated_break_seconds ?? 0);
+  if (m.user_id === currentUserId && typeof window !== "undefined") {
+    try {
+      const val = localStorage.getItem(`roost_break_sec_${m.user_id}`);
+      if (val) {
+        const localSec = parseInt(val, 10) || 0;
+        accumulatedBreakSec = Math.max(accumulatedBreakSec, localSec);
+      }
+    } catch {}
   }
+  const breakStart = currentBreakStart || m.break_start;
+  const activeBreakStartMs = (m.status === "break" || m.status === "paused") && breakStart
+    ? new Date(breakStart).getTime()
+    : 0;
+  const focusSec = calcFocusSeconds(startMs, now, accumulatedBreakSec, activeBreakStartMs);
+  return focusSec * 1000;
 }
 
 /**

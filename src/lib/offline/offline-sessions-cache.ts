@@ -40,3 +40,15 @@ export function clearOfflineStudySession(id: string): void {
     // Ignore storage errors
   }
 }
+
+export function updateOfflineStudySession(id: string, patch: Record<string, unknown>): void {
+  if (typeof window === "undefined") return;
+  try {
+    const current = getOfflineStudySessions();
+    const updated = current.map((s) => (s.id === id ? ({ ...s, ...patch } as StudySessionRow) : s));
+    localStorage.setItem(CACHE_KEY, JSON.stringify(updated));
+  } catch {
+    // Ignore storage errors
+  }
+}
+

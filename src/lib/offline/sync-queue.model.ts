@@ -42,6 +42,7 @@ export interface ISyncQueue {
   getPendingItems(): SyncQueueItem[];
   getAllItems(): SyncQueueItem[];
   markSynced(id: string): void;
+  markDeadLetter(id: string, errorMsg: string): void;
   incrementRetry(id: string, errorMsg: string, maxRetries?: number): void;
   clearSynced(): void;
   removeItem(id: string): void;
@@ -113,6 +114,15 @@ export class SyncQueueManager implements ISyncQueue {
     if (target) {
       target.synced = true;
       target.status = "synced";
+      this.saveToStorage();
+    }
+  }
+
+  markDeadLetter(id: string, errorMsg: string): void {
+    const target = this.items.find((item) => item.id === id);
+    if (target) {
+      target.status = "dead_letter";
+      target.lastError = errorMsg;
       this.saveToStorage();
     }
   }

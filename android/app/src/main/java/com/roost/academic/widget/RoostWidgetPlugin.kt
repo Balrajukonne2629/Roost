@@ -153,4 +153,33 @@ class RoostWidgetPlugin : Plugin() {
 
         call.resolve(res)
     }
+
+    @PluginMethod
+    fun getPendingFinalizedSession(call: PluginCall) {
+        val context = context ?: run {
+            call.reject("Context is null")
+            return
+        }
+        val raw = RoostWidgetStore.getPendingFinalizedSession(context)
+        val res = JSObject()
+        if (raw.isNullOrBlank()) {
+            res.put("hasPending", false)
+        } else {
+            res.put("hasPending", true)
+            res.put("sessionJson", raw)
+        }
+        call.resolve(res)
+    }
+
+    @PluginMethod
+    fun clearPendingFinalizedSession(call: PluginCall) {
+        val context = context ?: run {
+            call.reject("Context is null")
+            return
+        }
+        RoostWidgetStore.clearPendingFinalizedSession(context)
+        val res = JSObject().apply { put("success", true) }
+        call.resolve(res)
+    }
 }
+

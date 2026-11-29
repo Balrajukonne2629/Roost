@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { useAuth } from "@/lib/auth";
 import { useTheme } from "@/lib/theme";
@@ -8,11 +8,23 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Moon, Sun, LogOut, Save, Upload, Bell, BellOff } from "lucide-react";
+import { Moon, Sun, LogOut, Save, Upload, Bell, BellOff, RotateCw, ExternalLink, ShieldAlert, HardDrive, Info, Sparkles, RefreshCw, CheckCircle2, AlertCircle, WifiOff, HelpCircle } from "lucide-react";
 import { toast } from "sonner";
 import { colorForId, initialsFromName } from "@/lib/auth";
 import { Switch } from "@/components/ui/switch";
 import { notificationPreferencesService, type NotificationPreferences } from "@/lib/services/notification-preferences.service";
+import { getAppVersion, EMBEDDED_CHANGELOG } from "@/lib/version";
+import { checkForUpdates, type UpdateCheckStatus } from "@/lib/updates/update-checker";
+import { detectDevicePlatform } from "@/lib/offline/device-identity";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+import { Badge } from "@/components/ui/badge";
 
 export const Route = createFileRoute("/settings")({
   head: () => ({
@@ -44,6 +56,22 @@ function SettingsPage() {
   const [weekly, setWeekly] = useState<number>(profile?.weekly_goal_hours ?? 35);
   const [newPass, setNewPass] = useState("");
   const [notifPrefs, setNotifPrefs] = useState<NotificationPreferences>(() => notificationPreferencesService.getPreferences());
+  const [updateStatus, setUpdateStatus] = useState<UpdateCheckStatus>("idle");
+  const [updateReason, setUpdateReason] = useState<string>("");
+  const [releaseNotesOpen, setReleaseNotesOpen] = useState(false);
+
+  const appVersion = getAppVersion();
+  const platform = detectDevicePlatform();
+
+  const handleCheckUpdates = async () => {
+    setUpdateStatus("checking");
+    setUpdateReason("");
+    const res = await checkForUpdates();
+    setUpdateStatus(res.status);
+    if (res.reason) {
+      setUpdateReason(res.reason);
+    }
+  };
 
   const updateNotifPref = (key: keyof NotificationPreferences, value: boolean) => {
     const updated = notificationPreferencesService.updatePreferences({ [key]: value });
@@ -249,6 +277,184 @@ function SettingsPage() {
           </div>
         </div>
       </div>
+
+      {/* Storage & Sync System */}
+      <div className="hive-card p-4 space-y-3">
+        <div>
+          <div className="text-[12.5px] font-medium flex items-center gap-2">
+            <HardDrive className="w-4 h-4 text-primary" />
+            <span>Storage & Sync</span>
+          </div>
+          <div className="text-[11.5px] text-muted-foreground mt-0.5">
+            Manage offline mutation queue, network synchronization health, and run diagnostic recovery.
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+          <div className="p-3 rounded-lg border bg-muted/20 flex flex-col justify-between gap-2.5">
+            <div className="space-y-1">
+              <div className="text-[12px] font-medium flex items-center gap-1.5">
+                <RotateCw className="w-3.5 h-3.5 text-primary" />
+                <span>Sync Center</span>
+              </div>
+              <div className="text-[11px] text-muted-foreground">
+                Inspect offline mutation queue and trigger manual synchronization.
+              </div>
+            </div>
+            <Link to="/sync-center">
+              <Button variant="outline" size="sm" className="h-7 w-full gap-1.5 text-[11.5px]">
+                <span>Open Sync Center</span>
+                <ExternalLink className="w-3 h-3 text-muted-foreground" />
+              </Button>
+            </Link>
+          </div>
+
+          <div className="p-3 rounded-lg border bg-muted/20 flex flex-col justify-between gap-2.5">
+            <div className="space-y-1">
+              <div className="text-[12px] font-medium flex items-center gap-1.5">
+                <ShieldAlert className="w-3.5 h-3.5 text-amber-500" />
+                <span>Sync Diagnostics</span>
+              </div>
+              <div className="text-[11px] text-muted-foreground">
+                Examine dead-letter queues, conflict metrics, and execute recovery actions.
+              </div>
+            </div>
+            <Link to="/sync-diagnostics">
+              <Button variant="outline" size="sm" className="h-7 w-full gap-1.5 text-[11.5px]">
+                <span>Open Diagnostics</span>
+                <ExternalLink className="w-3 h-3 text-muted-foreground" />
+              </Button>
+            </Link>
+          </div>
+        </div>
+      </div>
+      {/* About & Updates System */}
+      <div className="hive-card p-4 space-y-3">
+        <div className="flex items-center justify-between">
+          <div>
+            <div className="text-[12.5px] font-medium flex items-center gap-2">
+              <Info className="w-4 h-4 text-primary" />
+              <span>About & Updates</span>
+            </div>
+            <div className="text-[11.5px] text-muted-foreground mt-0.5">
+              Installed version, build environment, release notes, and update status.
+            </div>
+          </div>
+          <Badge variant="outline" className="text-[11px] font-mono uppercase tracking-wider">
+            {platform}
+          </Badge>
+        </div>
+
+        <div className="p-3 rounded-lg border bg-muted/20 space-y-3">
+          <div className="flex items-center justify-between">
+            <div className="space-y-0.5">
+              <div className="text-[11px] text-muted-foreground uppercase font-medium tracking-wide">
+                Installed Version
+              </div>
+              <div className="text-[14px] font-semibold text-foreground flex items-center gap-2">
+                <span>v{appVersion}</span>
+                <Badge variant="secondary" className="text-[10px] h-4.5 px-1.5 font-normal">
+                  Production Build
+                </Badge>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <Dialog open={releaseNotesOpen} onOpenChange={setReleaseNotesOpen}>
+                <DialogTrigger asChild>
+                  <Button variant="outline" size="sm" className="h-7 gap-1.5 text-[11.5px]">
+                    <Sparkles className="w-3.5 h-3.5 text-primary" />
+                    <span>Release Notes</span>
+                  </Button>
+                </DialogTrigger>
+                <DialogContent className="max-w-md max-h-[85vh] overflow-y-auto">
+                  <DialogHeader>
+                    <DialogTitle className="text-base flex items-center gap-2">
+                      <Sparkles className="w-4 h-4 text-primary" />
+                      <span>Release Notes & Changelog</span>
+                    </DialogTitle>
+                    <DialogDescription className="text-xs">
+                      Verified historical milestones and changes for Roost.
+                    </DialogDescription>
+                  </DialogHeader>
+
+                  <div className="space-y-4 py-2">
+                    {EMBEDDED_CHANGELOG.map((note) => (
+                      <div key={note.version} className="p-3 rounded-lg border bg-muted/20 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[13px] font-semibold text-foreground">
+                            v{note.version} — {note.title}
+                          </span>
+                          {note.version === appVersion && (
+                            <Badge variant="default" className="text-[9.5px] h-4 px-1.5">
+                              Current
+                            </Badge>
+                          )}
+                        </div>
+                        <ul className="text-[11.5px] text-muted-foreground space-y-1 list-disc pl-4">
+                          {note.highlights.map((h, i) => (
+                            <li key={i}>{h}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    ))}
+                  </div>
+                </DialogContent>
+              </Dialog>
+
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleCheckUpdates}
+                disabled={updateStatus === "checking"}
+                className="h-7 gap-1.5 text-[11.5px]"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 text-muted-foreground ${updateStatus === "checking" ? "animate-spin text-primary" : ""}`} />
+                <span>{updateStatus === "checking" ? "Checking..." : "Check for Updates"}</span>
+              </Button>
+            </div>
+          </div>
+
+          {/* Update Status Banner / Feedback */}
+          {updateStatus !== "idle" && (
+            <div className="pt-2 border-t text-[11.5px] flex items-center gap-2">
+              {updateStatus === "checking" && (
+                <>
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin text-primary shrink-0" />
+                  <span className="text-muted-foreground">Checking remote manifest...</span>
+                </>
+              )}
+              {updateStatus === "up-to-date" && (
+                <>
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                  <span className="text-foreground font-medium">Installed version is up to date.</span>
+                </>
+              )}
+              {updateStatus === "update-available" && (
+                <>
+                  <AlertCircle className="w-3.5 h-3.5 text-primary shrink-0" />
+                  <span className="text-foreground font-medium">{updateReason || "A newer version is available."}</span>
+                </>
+              )}
+              {updateStatus === "offline" && (
+                <>
+                  <WifiOff className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                  <span className="text-muted-foreground">Device is offline. Using installed version.</span>
+                </>
+              )}
+              {updateStatus === "unavailable" && (
+                <>
+                  <HelpCircle className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                  <span className="text-muted-foreground">
+                    Update check unavailable: {updateReason || "No remote source configured."}
+                  </span>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
       <div className="hive-card p-4 flex items-center justify-between">
         <div>
           <div className="text-[12.5px] font-medium">Sign out</div>
@@ -260,7 +466,9 @@ function SettingsPage() {
       </div>
 
       <div className="text-center pt-2 pb-4">
-        <span className="text-[11px] font-medium text-muted-foreground/75">Roost v4.2 · Study Checkpoints</span>
+        <span className="text-[11px] font-medium text-muted-foreground/75">
+          Roost v{appVersion} · Production Build
+        </span>
       </div>
     </div>
   );

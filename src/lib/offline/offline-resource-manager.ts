@@ -13,10 +13,7 @@ import {
 } from "./offline-resource-storage.interface";
 
 export type ResourceOfflineState =
-  | "cloud_only"
-  | "downloading"
-  | "available_offline"
-  | "update_available";
+  "cloud_only" | "downloading" | "available_offline" | "update_available";
 
 type ResourceListener = () => void;
 
@@ -88,7 +85,7 @@ export class OfflineResourceManager {
    */
   public async downloadResource(
     item: VaultItem,
-    fetchContentFn?: (item: VaultItem) => Promise<string | null>
+    fetchContentFn?: (item: VaultItem) => Promise<string | null>,
   ): Promise<void> {
     if (this.downloadingIds.has(item.id)) return;
 
@@ -127,6 +124,18 @@ export class OfflineResourceManager {
   public async removeDownload(id: string): Promise<void> {
     await this.storage.remove(id);
     this.downloadedCache.delete(id);
+    this.notify();
+  }
+
+  /**
+   * Removes all downloaded resources from local storage and in-memory cache.
+   */
+  public async clearAllDownloads(): Promise<void> {
+    const ids = Array.from(this.downloadedCache.keys());
+    for (const id of ids) {
+      await this.storage.remove(id);
+    }
+    this.downloadedCache.clear();
     this.notify();
   }
 

@@ -50,7 +50,13 @@ function formatLastActive(updatedAt?: string | null): string {
 
 export function Dashboard() {
   useTick(1000);
+  const [isEntered, setIsEntered] = useState(false);
   const { members, me, stopTimer } = useLiveSessions();
+
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => setIsEntered(true));
+    return () => cancelAnimationFrame(raf);
+  }, []);
   const { profile } = useAuth();
   const analytics = useStudyAnalytics();
   const now = Date.now();
@@ -102,7 +108,7 @@ export function Dashboard() {
   return (
     <div className="p-4 lg:p-6 xl:p-8 max-w-[1536px] mx-auto space-y-4 pb-20 text-foreground">
       {/* 1. GREETING HEADER */}
-      <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 pb-0.5">
+      <header className="dashboard-block-rise-1 flex flex-col sm:flex-row sm:items-center justify-between gap-1 pb-0.5">
         <div>
           <div className="text-[11px] uppercase tracking-wider text-muted-foreground font-semibold">
             Workspace · Hive
@@ -118,7 +124,7 @@ export function Dashboard() {
       </header>
 
       {/* 2. HERO ROW (2 COLUMNS: ~68% Focus Command / ~32% Team Presence) */}
-      <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-stretch">
+      <div className="dashboard-block-rise-2 grid grid-cols-1 md:grid-cols-12 gap-4 items-stretch">
         {/* Left Column: Personal Focus Command with folded inline stats */}
         <div className="md:col-span-8 flex flex-col">
           <PersonalActivityHero className="flex-1" />
@@ -210,10 +216,12 @@ export function Dashboard() {
       </div>
 
       {/* 3. COMBINED ACTIVITY DISTRIBUTION & RECENT SESSIONS CARD */}
-      <CombinedActivitySessionsCard />
+      <div className="dashboard-block-rise-3">
+        <CombinedActivitySessionsCard />
+      </div>
 
       {/* 4. SLIM WEEKLY PROGRESS STRIP WITH INLINE 7-DAY SPARKLINE */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 sm:p-4 rounded-xl bg-card border border-border text-xs shadow-xs">
+      <div className="dashboard-block-rise-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 sm:p-4 rounded-xl bg-card border border-border text-xs shadow-xs">
         <div className="flex items-center gap-3 min-w-0 flex-1">
           <div className="w-8 h-8 rounded-lg bg-primary/10 text-primary grid place-items-center shrink-0">
             <Flame className="w-4 h-4" />
@@ -256,8 +264,8 @@ export function Dashboard() {
         <div className="flex items-center gap-4 sm:max-w-xs justify-end shrink-0">
           <div className="w-24 sm:w-32 h-2 rounded-full bg-secondary overflow-hidden">
             <div
-              className="h-full bg-primary rounded-full transition-all duration-500"
-              style={{ width: `${weeklyProgressPercent}%` }}
+              className="h-full bg-primary rounded-full transition-[width] duration-700 ease-out"
+              style={{ width: isEntered ? `${weeklyProgressPercent}%` : "0%" }}
             />
           </div>
           <Link

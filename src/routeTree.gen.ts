@@ -28,6 +28,7 @@ import { Route as TeamRouteImport } from './routes/team'
 import { Route as TimerRouteImport } from './routes/timer'
 import { Route as VaultRouteImport } from './routes/vault'
 import { Route as WellbeingRouteImport } from './routes/wellbeing'
+import { Route as WorkRouteImport } from './routes/work'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -124,6 +125,11 @@ const WellbeingRoute = WellbeingRouteImport.update({
   path: '/wellbeing',
   getParentRoute: () => rootRouteImport,
 } as any)
+const WorkRoute = WorkRouteImport.update({
+  id: '/work',
+  path: '/work',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -145,6 +151,7 @@ export interface FileRoutesByFullPath {
   '/timer': typeof TimerRoute
   '/vault': typeof VaultRoute
   '/wellbeing': typeof WellbeingRoute
+  '/work': typeof WorkRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -166,6 +173,7 @@ export interface FileRoutesByTo {
   '/timer': typeof TimerRoute
   '/vault': typeof VaultRoute
   '/wellbeing': typeof WellbeingRoute
+  '/work': typeof WorkRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -188,6 +196,7 @@ export interface FileRoutesById {
   '/timer': typeof TimerRoute
   '/vault': typeof VaultRoute
   '/wellbeing': typeof WellbeingRoute
+  '/work': typeof WorkRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -211,6 +220,7 @@ export interface FileRouteTypes {
     | '/timer'
     | '/vault'
     | '/wellbeing'
+    | '/work'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -232,6 +242,7 @@ export interface FileRouteTypes {
     | '/timer'
     | '/vault'
     | '/wellbeing'
+    | '/work'
   id:
     | '__root__'
     | '/'
@@ -253,6 +264,7 @@ export interface FileRouteTypes {
     | '/timer'
     | '/vault'
     | '/wellbeing'
+    | '/work'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -275,6 +287,7 @@ export interface RootRouteChildren {
   TimerRoute: typeof TimerRoute
   VaultRoute: typeof VaultRoute
   WellbeingRoute: typeof WellbeingRoute
+  WorkRoute: typeof WorkRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -412,6 +425,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof WellbeingRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/work': {
+      id: '/work'
+      path: '/work'
+      fullPath: '/work'
+      preLoaderRoute: typeof WorkRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -435,6 +455,7 @@ const rootRouteChildren: RootRouteChildren = {
   TimerRoute: TimerRoute,
   VaultRoute: VaultRoute,
   WellbeingRoute: WellbeingRoute,
+  WorkRoute: WorkRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

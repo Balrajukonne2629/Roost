@@ -3,6 +3,8 @@ import { useLiveSessions, statusMeta, type LiveSessionRow, type LiveStatus } fro
 import { useStudyAnalytics } from "@/lib/study-analytics";
 import { useAuth } from "@/lib/auth";
 import { supabase } from "@/integrations/supabase/client";
+import { studySessionsRepository } from "@/lib/repositories/study-sessions.repository";
+import { getOfflineStudySessions } from "@/lib/offline/offline-sessions-cache";
 import { getMemberSessionMs, normalizeActivityKey, cleanActivityDisplayName, formatHumanHours } from "@/lib/analytics-engine";
 
 export interface RecentSessionItem {
@@ -10,6 +12,7 @@ export interface RecentSessionItem {
   subject: string;
   started_at: string;
   focus_seconds: number;
+  edited_at?: string | null;
 }
 
 export interface ActivityDistributionItem {
@@ -69,7 +72,7 @@ export function useDashboardPersonalActivity(): DashboardPersonalActivityData {
   const currentSubject =
     me?.subject && me.subject !== "—" ? me.subject : me ? statusMeta[me.status]?.label : "Study Session";
 
-  // Fetch recent completed sessions from Supabase
+  // Fetch recent completed sessions from Supabase and subscribe to repository mutations
   useEffect(() => {
     if (!user) {
       setRecentSessions([]);
@@ -78,33 +81,81 @@ export function useDashboardPersonalActivity(): DashboardPersonalActivityData {
     }
 
     let cancelled = false;
-    (async () => {
+    const BASE_COLUMNS = "id, subject, started_at, focus_seconds, study_activities(name)";
+    const fetchRecent = async () => {
       setRecentLoading(true);
-      const { data, error } = await supabase
-        .from("study_sessions")
-        .select("id, subject, started_at, focus_seconds, study_activities(name)")
-        .eq("user_id", user.id)
-        .order("started_at", { ascending: false })
-        .limit(5);
+      try {
+        let itemsData: any[] = [];
+        
+        // 1. Primary query attempting to fetch full row including edited_at metadata
+        const primaryRes = await supabase
+          .from("study_sessions")
+          .select("*, study_activities(name)")
+          .eq("user_id", user.id)
+          .order("started_at", { ascending: false })
+          .limit(5);
 
-      if (!cancelled) {
-        if (!error && data) {
-          const items: RecentSessionItem[] = data.map((d: any) => ({
+        if (!primaryRes.error && primaryRes.data) {
+          itemsData = primaryRes.data;
+        } else {
+          // Resilient fallback query matching canonical baseline schema without edited_at
+          const fallbackRes = await supabase
+            .from("study_sessions")
+            .select(BASE_COLUMNS)
+            .eq("user_id", user.id)
+            .order("started_at", { ascending: false })
+            .limit(5);
+          if (fallbackRes.data) {
+            itemsData = fallbackRes.data;
+          }
+        }
+
+        // 2. Merge offline cache sessions if present
+        const offline = getOfflineStudySessions().filter((s: any) => s.user_id === user.id);
+        const sessionMap = new Map<string, any>();
+        for (const s of itemsData) {
+          sessionMap.set(s.id, s);
+        }
+        for (const off of offline) {
+          if (!sessionMap.has(off.id)) {
+            sessionMap.set(off.id, off);
+          }
+        }
+
+        const sorted = Array.from(sessionMap.values()).sort(
+          (a, b) => new Date(b.started_at).getTime() - new Date(a.started_at).getTime()
+        );
+
+        if (!cancelled) {
+          const items: RecentSessionItem[] = sorted.slice(0, 5).map((d: any) => ({
             id: d.id,
             subject: d.study_activities?.name || d.subject || "Untagged",
             started_at: d.started_at,
             focus_seconds: d.focus_seconds || 0,
+            edited_at: d.edited_at || null,
           }));
           setRecentSessions(items);
+          setRecentLoading(false);
         }
-        setRecentLoading(false);
+      } catch (err) {
+        console.error("[useDashboardPersonalActivity] fetchRecent error:", err);
+        if (!cancelled) {
+          setRecentLoading(false);
+        }
       }
-    })();
+    };
+
+    fetchRecent();
+
+    const unsubRepo = studySessionsRepository.subscribe(() => {
+      fetchRecent();
+    });
 
     return () => {
       cancelled = true;
+      unsubRepo();
     };
-  }, [user, analytics.today.sessionCount]);
+  }, [user]);
 
   // Derived today focus seconds and session counts
   const todayTotalSeconds = analytics.today.totalFocusSeconds + inFlightSeconds;

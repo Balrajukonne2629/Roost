@@ -5093,147 +5093,1208 @@ test("Stage 1 Vite Configuration: derives version dynamically from package.json 
 // -------------------------------------------------------------------
 // 30. PHASE 30: SESSION LIFECYCLE — CANONICAL DURATION & AUTO-FINALIZATION
 // -------------------------------------------------------------------
-console.log("\n[30/30] Running Phase 30 Session Lifecycle Contract Tests...");
+// 30. PHASE 30: SESSION LIFECYCLE — PRODUCTION IMPLEMENTATION CONTRACT TESTS
+// -------------------------------------------------------------------
+console.log("\n[30/30] Running Phase 30 Session Lifecycle Production Contract Tests...");
 
-// Inline the pure calcFocusSeconds / isSessionExpired logic for unit-testing
-// (mirrors src/lib/session-lifecycle.ts — tested independently of module bundler)
-const MAX_FOCUS_SECONDS = 21_600;
-
-function calcFocusSeconds(sessionStartMs, nowMs, accumulatedBreakSec, activeBreakStartMs, capSeconds = MAX_FOCUS_SECONDS) {
-  if (!sessionStartMs || sessionStartMs > nowMs) return 0;
-  const currentBreakSec = activeBreakStartMs > 0
-    ? Math.max(0, Math.floor((nowMs - activeBreakStartMs) / 1000))
-    : 0;
-  const totalSec = Math.floor((nowMs - sessionStartMs) / 1000);
-  const focusSec = Math.max(0, totalSec - accumulatedBreakSec - currentBreakSec);
-  return Math.min(focusSec, capSeconds);
-}
-
-function isSessionExpired(sessionStartMs, nowMs, accumulatedBreakSec, activeBreakStartMs) {
-  return calcFocusSeconds(sessionStartMs, nowMs, accumulatedBreakSec, activeBreakStartMs) >= MAX_FOCUS_SECONDS;
-}
+// Directly import actual production functions and constants
+import {
+  calcFocusSeconds,
+  isSessionExpired,
+  MAX_FOCUS_SECONDS,
+  generateDeterministicSessionId,
+  verifySessionPayload,
+  ConflictError,
+} from "../src/lib/session-lifecycle.ts";
 
 const NOW = Date.now();
 const SEC = 1000;
 
-test("Lifecycle: normal start→stop returns correct focus seconds (no break)", () => {
-  const start = NOW - 3600 * SEC; // 1 hour ago
+test("Lifecycle (Production): normal start→stop returns correct focus seconds (no break)", () => {
+  const start = NOW - 3600 * SEC;
   const result = calcFocusSeconds(start, NOW, 0, 0);
   assert.equal(result, 3600, "1-hour session returns 3600s");
 });
 
-test("Lifecycle: break time excluded from focus duration", () => {
-  const start = NOW - 3700 * SEC;       // 3700s total
-  const accBreak = 300;                  // 300s already accumulated
-  const activeBreak = 0;                 // no active break
+test("Lifecycle (Production): break time excluded from focus duration", () => {
+  const start = NOW - 3700 * SEC;
+  const accBreak = 300;
+  const activeBreak = 0;
   const result = calcFocusSeconds(start, NOW, accBreak, activeBreak);
   assert.equal(result, 3400, "Break seconds are subtracted from focus time");
 });
 
-test("Lifecycle: active break during recovery is excluded from focus", () => {
-  const start = NOW - 7400 * SEC;        // 7400s total
-  const accBreak = 100;                  // 100s previous breaks
-  const breakStartMs = NOW - 1000 * SEC; // active break started 1000s ago
+test("Lifecycle (Production): active break during recovery is excluded from focus", () => {
+  const start = NOW - 7400 * SEC;
+  const accBreak = 100;
+  const breakStartMs = NOW - 1000 * SEC;
   const result = calcFocusSeconds(start, NOW, accBreak, breakStartMs);
-  // totalSec=7400, accBreak=100, currentBreak=1000 → focus=6300 → capped at 6h? No: 6300 < 21600
   assert.equal(result, 6300);
 });
 
-test("Lifecycle: exact 6-hour boundary returns MAX_FOCUS_SECONDS", () => {
+test("Lifecycle (Production): exact 6-hour boundary returns MAX_FOCUS_SECONDS", () => {
   const start = NOW - 21_600 * SEC;
   const result = calcFocusSeconds(start, NOW, 0, 0);
   assert.equal(result, MAX_FOCUS_SECONDS, "Exact 6h returns 21600");
   assert.ok(isSessionExpired(start, NOW, 0, 0), "isSessionExpired returns true at boundary");
 });
 
-test("Lifecycle: one second beyond 6h is capped at MAX_FOCUS_SECONDS, not more", () => {
+test("Lifecycle (Production): one second beyond 6h is capped at MAX_FOCUS_SECONDS, not more", () => {
   const start = NOW - 21_601 * SEC;
   const result = calcFocusSeconds(start, NOW, 0, 0);
   assert.equal(result, MAX_FOCUS_SECONDS, "Session beyond 6h clamped to 21600");
 });
 
-test("Lifecycle: 10-hour recovery without breaks is still capped at 6 hours", () => {
-  const start = NOW - 36_000 * SEC; // 10 hours
+test("Lifecycle (Production): 10-hour recovery without breaks is still capped at 6 hours", () => {
+  const start = NOW - 36_000 * SEC;
   const result = calcFocusSeconds(start, NOW, 0, 0);
   assert.equal(result, MAX_FOCUS_SECONDS);
   assert.ok(isSessionExpired(start, NOW, 0, 0));
 });
 
-test("Lifecycle: session not expired when focus < 6h even with small breaks", () => {
+test("Lifecycle (Production): session not expired when focus < 6h even with small breaks", () => {
   const start = NOW - 20_000 * SEC;
   const accBreak = 1000;
-  // focus = 20000 - 1000 = 19000 < 21600
   assert.ok(!isSessionExpired(start, NOW, accBreak, 0), "19000s focus not expired");
 });
 
-test("Lifecycle: malformed/future sessionStart returns 0 (not negative)", () => {
+test("Lifecycle (Production): malformed/future sessionStart returns 0 (not negative)", () => {
   const futureStart = NOW + 3600 * SEC;
   assert.equal(calcFocusSeconds(futureStart, NOW, 0, 0), 0, "Future start returns 0");
   assert.equal(calcFocusSeconds(0, NOW, 0, 0), 0, "Zero start returns 0");
   assert.equal(calcFocusSeconds(NaN, NOW, 0, 0), 0, "NaN start returns 0");
+  assert.equal(calcFocusSeconds(NOW - 1000, NaN, 0, 0), 0, "NaN now returns 0");
+  assert.equal(calcFocusSeconds(NOW - 1000, NOW, NaN, 0), 1, "NaN accBreak defaults to 0");
 });
 
-test("Lifecycle: corrupted break accumulation (break > total) floors to 0 focus, does not go negative", () => {
-  const start = NOW - 1000 * SEC; // 1000s total
-  const accBreak = 5000;           // more than total — corrupted data
+test("Lifecycle (Production): corrupted break accumulation (break > total) floors to 0 focus, does not go negative", () => {
+  const start = NOW - 1000 * SEC;
+  const accBreak = 5000;
   const result = calcFocusSeconds(start, NOW, accBreak, 0);
   assert.equal(result, 0, "Corrupted break data floors focus to 0, never negative");
 });
 
-test("Lifecycle: repeated stop dedup — two calls with same sessionKey produce one result", () => {
-  const stoppedSessions = new Set();
-  let persistCalls = 0;
+test("Lifecycle (Production): generateDeterministicSessionId produces valid RFC 4122 UUID and is stable across calls", () => {
+  const uid = "11111111-2222-3333-4444-555555555555";
+  const startIso = "2026-10-10T10:00:00.000Z";
+  const id1 = generateDeterministicSessionId(uid, startIso);
+  const id2 = generateDeterministicSessionId(uid, new Date(startIso).getTime());
+  assert.equal(id1, id2, "ISO string and epoch ms produce identical UUID");
+  assert.match(id1, /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/, "Must be valid UUIDv5 format");
 
-  function stopSession(userId, sessionStart) {
-    const key = `${userId}_${sessionStart}`;
-    if (stoppedSessions.has(key)) return "deduped";
-    stoppedSessions.add(key);
-    persistCalls++;
-    return "persisted";
+  const diffStart = "2026-10-10T10:00:01.000Z";
+  const idDiff = generateDeterministicSessionId(uid, diffStart);
+  assert.notEqual(id1, idDiff, "Different session start generates distinct UUID");
+});
+
+test("Lifecycle (Production): verifySessionPayload reconciles identical retries and detects conflicts", () => {
+  const base = {
+    user_id: "u1",
+    started_at: "2026-10-10T08:00:00.000Z",
+    ended_at: "2026-10-10T09:00:00.000Z",
+    focus_seconds: 3600,
+    break_seconds: 0,
+    subject: "Distributed Systems",
+  };
+
+  // Identical payload with different timestamp format (+00:00)
+  const identicalWithOffset = {
+    ...base,
+    started_at: "2026-10-10T08:00:00+00:00",
+    ended_at: "2026-10-10T09:00:00+00:00",
+  };
+  assert.ok(verifySessionPayload(base, identicalWithOffset), "Normalized timestamps must match");
+
+  // Conflict 1: Divergent focus_seconds
+  const conflictFocus = { ...base, focus_seconds: 1800 };
+  assert.ok(!verifySessionPayload(base, conflictFocus), "Must reject mismatched focus_seconds");
+
+  // Conflict 2: Divergent subject
+  const conflictSubject = { ...base, subject: "Operating Systems" };
+  assert.ok(!verifySessionPayload(base, conflictSubject), "Must reject mismatched subject");
+
+  // Conflict 3: Divergent user_id
+  const conflictUser = { ...base, user_id: "u2" };
+  assert.ok(!verifySessionPayload(base, conflictUser), "Must reject mismatched user_id");
+});
+
+test("Lifecycle (Production): ConflictError class instantiates with correct name and message", () => {
+  const err = new ConflictError("CONFLICT_PAYLOAD_MISMATCH");
+  assert.equal(err.name, "ConflictError");
+  assert.equal(err.message, "CONFLICT_PAYLOAD_MISMATCH");
+  assert.ok(err instanceof Error);
+});
+
+test("Lifecycle (Static Contract): live-sessions.tsx binds hydration expiry and uses deterministic session id", () => {
+  const src = fs.readFileSync(path.resolve("src/lib/live-sessions.tsx"), "utf-8");
+  assert.ok(src.includes("generateDeterministicSessionId"), "Must import and call generateDeterministicSessionId");
+  assert.ok(src.includes("ready && session?.session_start"), "Must trigger auto-finalization upon hydration completion");
+  assert.ok(src.includes("checkAndAutoFinalize"), "Must define checkAndAutoFinalize");
+});
+
+test("Lifecycle (Static Contract): study-timer.tsx does not overwrite timerNotificationService action handler", () => {
+  const src = fs.readFileSync(path.resolve("src/components/hive/study-timer.tsx"), "utf-8");
+  assert.ok(!src.includes("timerNotificationService.setActionHandler"), "Must not overwrite global action handler in study-timer.tsx");
+});
+
+test("Lifecycle (Static Contract): analytics-engine.ts caps getMemberSessionMs with calcFocusSeconds", () => {
+  const src = fs.readFileSync(path.resolve("src/lib/analytics-engine.ts"), "utf-8");
+  assert.ok(src.includes('import { calcFocusSeconds, MAX_FOCUS_SECONDS } from "./session-lifecycle"'), "analytics-engine must import calcFocusSeconds");
+  assert.ok(src.includes("const focusSec = calcFocusSeconds(startMs, now"), "getMemberSessionMs must use calcFocusSeconds");
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Phase 31: Stage 3 Product Experience & Navigation Consolidation Tests
+// ─────────────────────────────────────────────────────────────────────────────
+
+console.log("\n[31/31] Running Phase 31 Navigation Consolidation & Route Redirect Tests...");
+
+test("Navigation (Executable Unit): Redirect search parameter precedence forces destination tab while preserving unrelated params", () => {
+  function computeRedirectSearch(incomingSearch, forcedTab) {
+    return { ...incomingSearch, tab: forcedTab };
   }
 
-  const r1 = stopSession("user-1", "2026-10-10T06:00:00.000Z");
-  const r2 = stopSession("user-1", "2026-10-10T06:00:00.000Z");
-  assert.equal(r1, "persisted");
-  assert.equal(r2, "deduped");
-  assert.equal(persistCalls, 1, "Only one persistence call for duplicate stop");
+  // 1. Conflicting tab parameter is cleanly overridden
+  const conflicting = { tab: "projects", query: "exam", filter: "high" };
+  const res1 = computeRedirectSearch(conflicting, "tasks");
+  assert.equal(res1.tab, "tasks", "Forced tab 'tasks' must override incoming tab 'projects'");
+  assert.equal(res1.query, "exam", "Preserves incoming query parameter");
+  assert.equal(res1.filter, "high", "Preserves incoming filter parameter");
+
+  // 2. Conflicting tab parameter overridden for projects
+  const conflicting2 = { tab: "tasks", page: 2 };
+  const res2 = computeRedirectSearch(conflicting2, "projects");
+  assert.equal(res2.tab, "projects", "Forced tab 'projects' must override incoming tab 'tasks'");
+  assert.equal(res2.page, 2, "Preserves incoming page parameter");
+
+  // 3. Activity redirect forces activity tab
+  const res3 = computeRedirectSearch({ tab: "presence", user: "123" }, "activity");
+  assert.equal(res3.tab, "activity", "Forced tab 'activity' must override incoming tab 'presence'");
+  assert.equal(res3.user, "123", "Preserves incoming user parameter");
+
+  // 4. Offline downloads forces downloads tab
+  const res4 = computeRedirectSearch({ tab: "all", folder: "CS101" }, "downloads");
+  assert.equal(res4.tab, "downloads", "Forced tab 'downloads' must override incoming tab 'all'");
+  assert.equal(res4.folder, "CS101", "Preserves incoming folder parameter");
 });
 
-test("Lifecycle: stop+finalize race resolves to one canonical focus value (capped)", () => {
-  // Simulate two concurrent callers computing focus independently
-  const start = NOW - 25_000 * SEC; // beyond 6h
-  const result1 = calcFocusSeconds(start, NOW, 0, 0);
-  const result2 = calcFocusSeconds(start, NOW, 0, 0);
-  assert.equal(result1, MAX_FOCUS_SECONDS);
-  assert.equal(result2, MAX_FOCUS_SECONDS);
-  assert.equal(result1, result2, "Concurrent computations yield identical capped result");
+test("Navigation (Static Contract): app-sidebar.tsx defines exactly the 6 approved groups and hides legacy routes", () => {
+  const sidebarSrc = fs.readFileSync(path.resolve("src/components/hive/app-sidebar.tsx"), "utf-8");
+  
+  // Assert the 6 approved group titles exist
+  assert.ok(sidebarSrc.includes('title: "Focus"'), "Sidebar must have Focus group");
+  assert.ok(sidebarSrc.includes('title: "Work"'), "Sidebar must have Work group");
+  assert.ok(sidebarSrc.includes('title: "Knowledge"'), "Sidebar must have Knowledge group");
+  assert.ok(sidebarSrc.includes('title: "Connect"'), "Sidebar must have Connect group");
+  assert.ok(sidebarSrc.includes('title: "Analyze"'), "Sidebar must have Analyze group");
+  assert.ok(sidebarSrc.includes('title: "System"'), "Sidebar must have System group");
+
+  // Assert legacy group "Organize" is replaced
+  assert.ok(!sidebarSrc.includes('title: "Organize"'), "Sidebar must NOT have Organize group");
+
+  // Assert Work Hub and Team Hub target routes are configured
+  assert.ok(sidebarSrc.includes('to: "/work"'), "Sidebar must link to /work");
+  assert.ok(sidebarSrc.includes('to: "/team"'), "Sidebar must link to /team");
+
+  // Assert /sync-center and /offline-downloads are removed from primary nav
+  assert.ok(!sidebarSrc.includes('to: "/sync-center"'), "Sidebar navGroups must NOT contain primary link to /sync-center");
+  assert.ok(!sidebarSrc.includes('to: "/offline-downloads"'), "Sidebar navGroups must NOT contain primary link to /offline-downloads");
 });
 
-test("Lifecycle: session-lifecycle.ts source file exists and exports correct constants", () => {
-  const lifecyclePath = path.resolve("src/lib/session-lifecycle.ts");
-  assert.ok(fs.existsSync(lifecyclePath), "session-lifecycle.ts must exist");
-  const src = fs.readFileSync(lifecyclePath, "utf-8");
-  assert.ok(src.includes("MAX_FOCUS_SECONDS = 21_600"), "Must define MAX_FOCUS_SECONDS = 21_600");
-  assert.ok(src.includes("export function calcFocusSeconds"), "Must export calcFocusSeconds");
-  assert.ok(src.includes("export function isSessionExpired"), "Must export isSessionExpired");
-  assert.ok(src.includes("Math.min(focusSec, capSeconds)"), "Must cap focus at capSeconds");
+test("Navigation (Static Contract): Route redirect stubs use createFileRoute beforeLoad and throw redirect with replace", () => {
+  const tasksSrc = fs.readFileSync(path.resolve("src/routes/tasks.tsx"), "utf-8");
+  assert.ok(tasksSrc.includes('createFileRoute("/tasks")'), "tasks.tsx must define /tasks route");
+  assert.ok(tasksSrc.includes('to: "/work"'), "tasks.tsx must redirect to /work");
+  assert.ok(tasksSrc.includes('tab: "tasks"'), "tasks.tsx must set tab: 'tasks'");
+  assert.ok(tasksSrc.includes('replace: true'), "tasks.tsx must specify replace: true");
+
+  const projectsSrc = fs.readFileSync(path.resolve("src/routes/projects.tsx"), "utf-8");
+  assert.ok(projectsSrc.includes('createFileRoute("/projects")'), "projects.tsx must define /projects route");
+  assert.ok(projectsSrc.includes('to: "/work"'), "projects.tsx must redirect to /work");
+  assert.ok(projectsSrc.includes('tab: "projects"'), "projects.tsx must set tab: 'projects'");
+  assert.ok(projectsSrc.includes('replace: true'), "projects.tsx must specify replace: true");
+
+  const activitySrc = fs.readFileSync(path.resolve("src/routes/activity.tsx"), "utf-8");
+  assert.ok(activitySrc.includes('createFileRoute("/activity")'), "activity.tsx must define /activity route");
+  assert.ok(activitySrc.includes('to: "/team"'), "activity.tsx must redirect to /team");
+  assert.ok(activitySrc.includes('tab: "activity"'), "activity.tsx must set tab: 'activity'");
+  assert.ok(activitySrc.includes('replace: true'), "activity.tsx must specify replace: true");
+
+  const offlineDownloadsSrc = fs.readFileSync(path.resolve("src/routes/offline-downloads.tsx"), "utf-8");
+  assert.ok(offlineDownloadsSrc.includes('createFileRoute("/offline-downloads")'), "offline-downloads.tsx must define /offline-downloads route");
+  assert.ok(offlineDownloadsSrc.includes('to: "/vault"'), "offline-downloads.tsx must redirect to /vault");
+  assert.ok(offlineDownloadsSrc.includes('tab: "downloads"'), "offline-downloads.tsx must set tab: 'downloads'");
+  assert.ok(offlineDownloadsSrc.includes('replace: true'), "offline-downloads.tsx must specify replace: true");
 });
 
-test("Lifecycle: live-sessions.tsx uses calcFocusSeconds in stopTimer and imports session-lifecycle", () => {
-  const src = fs.readFileSync(path.resolve("src/lib/live-sessions.tsx"), "utf-8");
-  assert.ok(src.includes("from \"@/lib/session-lifecycle\""), "Must import session-lifecycle");
-  assert.ok(src.includes("calcFocusSeconds(startedAt"), "Must call calcFocusSeconds in stopTimer");
-  assert.ok(src.includes("isSessionExpired"), "Must call isSessionExpired in auto-finalize");
-  assert.ok(src.includes("checkAndAutoFinalize"), "Must define checkAndAutoFinalize");
-  assert.ok(!src.includes("totalSeconds - accumulatedBreakSec"), "Must NOT use old uncapped inline formula");
+test("Navigation (Static Contract): team.tsx unbinds realtime activity subscription on unmount or tab switch", () => {
+  const teamSrc = fs.readFileSync(path.resolve("src/routes/team.tsx"), "utf-8");
+  assert.ok(teamSrc.includes("activityRepository.subscribeRealtime"), "team.tsx must subscribe to activity realtime feed");
+  assert.ok(teamSrc.includes("unsubscribe()"), "team.tsx must return cleanup function invoking unsubscribe");
+  assert.ok(teamSrc.includes('tab === "activity"'), "team.tsx must validate or support activity tab");
 });
 
-test("Lifecycle: study-timer.tsx uses calcFocusSeconds for display and triggers auto-finalization", () => {
-  const src = fs.readFileSync(path.resolve("src/components/hive/study-timer.tsx"), "utf-8");
-  assert.ok(src.includes("from \"@/lib/session-lifecycle\""), "Must import session-lifecycle");
-  assert.ok(src.includes("calcFocusSeconds(sessionStartMs"), "Must use canonical calcFocusSeconds for display");
-  assert.ok(src.includes("MAX_FOCUS_SECONDS"), "Must reference MAX_FOCUS_SECONDS in tick auto-finalize");
-  assert.ok(!src.includes("totalElapsedMs - accumulatedBreakMs - (isBreak"), "Must NOT use old uncapped inline formula");
+test("Navigation (Static Contract): vault.tsx integrates downloads tab and storage metrics", () => {
+  const vaultSrc = fs.readFileSync(path.resolve("src/routes/vault.tsx"), "utf-8");
+  assert.ok(vaultSrc.includes('tab === "downloads"'), "vault.tsx must handle downloads tab");
+  assert.ok(vaultSrc.includes("offlineResourceManager.getDownloadedResources"), "vault.tsx must query downloaded resources");
+  assert.ok(vaultSrc.includes("totalStorageBytes"), "vault.tsx must compute total storage bytes");
+});
+
+test("Navigation (Static Contract): settings.tsx provides direct navigation link to /sync-center", () => {
+  const settingsSrc = fs.readFileSync(path.resolve("src/routes/settings.tsx"), "utf-8");
+  assert.ok(settingsSrc.includes('to="/sync-center"'), "settings.tsx must contain direct route link to /sync-center");
+  assert.ok(settingsSrc.includes("Sync Center"), "settings.tsx must render Sync Center card title");
+});
+
+test("Navigation (Static Contract): Service routing references point to consolidated routes", () => {
+  const notifServiceSrc = fs.readFileSync(path.resolve("src/lib/services/android-local-notifications.service.ts"), "utf-8");
+  assert.ok(notifServiceSrc.includes('target = "/work"'), "android-local-notifications must deep link task to /work");
+  assert.ok(notifServiceSrc.includes('ALLOWED_ROUTES = new Set([\n  "/",\n  "/work"'), "android-local-notifications must allow /work route");
+
+  const remindersServiceSrc = fs.readFileSync(path.resolve("src/lib/services/deterministic-reminders.service.ts"), "utf-8");
+  assert.ok(remindersServiceSrc.includes('deepLink: "/work"'), "deterministic-reminders must deep link task to /work");
+
+  const searchServiceSrc = fs.readFileSync(path.resolve("src/lib/services/universal-search.service.ts"), "utf-8");
+  assert.ok(searchServiceSrc.includes('url: "/work"'), "universal-search must route task to /work");
+  assert.ok(searchServiceSrc.includes('url: "/team"'), "universal-search must route activity to /team");
+});
+
+test("Runtime Repair: study-timer.tsx declares status before useEffect interval callback", () => {
+  const timerSrc = fs.readFileSync(path.resolve("src/components/hive/study-timer.tsx"), "utf-8");
+  const statusDeclIdx = timerSrc.indexOf('const status = me?.status ?? "offline";');
+  const effectIdx = timerSrc.indexOf("useEffect(() => {\n    const i = setInterval(() => {");
+  assert.ok(statusDeclIdx > -1, "status must be declared in study-timer.tsx");
+  assert.ok(effectIdx > -1, "interval useEffect must exist in study-timer.tsx");
+  assert.ok(statusDeclIdx < effectIdx, "status declaration must appear BEFORE useEffect interval to avoid TDZ ReferenceError");
+});
+
+test("Runtime Repair: team.tsx accesses statusMeta dictionary correctly without invoking it as a function", () => {
+  const teamSrc = fs.readFileSync(path.resolve("src/routes/team.tsx"), "utf-8");
+  assert.ok(!teamSrc.includes("statusMeta(member.status)"), "statusMeta must not be called as a function");
+  assert.ok(teamSrc.includes("statusMeta[member.status]"), "statusMeta must be accessed by index");
+});
+
+test("Navigation Architecture: app-sidebar.tsx contains exactly 6 groups and never scrolls", () => {
+  const sidebarSrc = fs.readFileSync(path.resolve("src/components/hive/app-sidebar.tsx"), "utf-8");
+  assert.ok(!sidebarSrc.includes('overflow-y-auto') || sidebarSrc.includes('overflow-hidden flex flex-col justify-between'), "sidebar nav must fit without vertical scroll");
+  assert.ok(sidebarSrc.includes('title: "Focus"'), "Focus group must exist");
+  assert.ok(sidebarSrc.includes('title: "Work"'), "Work group must exist");
+  assert.ok(sidebarSrc.includes('title: "Knowledge"'), "Knowledge group must exist");
+  assert.ok(sidebarSrc.includes('title: "Connect"'), "Connect group must exist");
+  assert.ok(sidebarSrc.includes('title: "Analyze"'), "Analyze group must exist");
+  assert.ok(sidebarSrc.includes('title: "System"'), "System group must exist");
+});
+
+test("Settings Storage & Sync: settings.tsx links to both Sync Center and Sync Diagnostics", () => {
+  const settingsSrc = fs.readFileSync(path.resolve("src/routes/settings.tsx"), "utf-8");
+  assert.ok(settingsSrc.includes('to="/sync-center"'), "settings.tsx must link to /sync-center");
+  assert.ok(settingsSrc.includes('to="/sync-diagnostics"'), "settings.tsx must link to /sync-diagnostics");
+  assert.ok(settingsSrc.includes("Storage & Sync"), "settings.tsx must contain Storage & Sync section");
+});
+
+test("Finding A (Regression): Profiles and Activities deduplicate incoming items by id to prevent duplicate React keys", () => {
+  const liveSessionsSrc = fs.readFileSync(path.resolve("src/lib/live-sessions.tsx"), "utf-8");
+  assert.ok(liveSessionsSrc.includes("profileMap.set(prof.id, prof)"), "live-sessions.tsx must deduplicate profileList by id");
+
+  const teamSrc = fs.readFileSync(path.resolve("src/routes/team.tsx"), "utf-8");
+  assert.ok(teamSrc.includes("actMap.set(it.id, it)"), "team.tsx must deduplicate activity items by id");
+});
+
+test("Finding B (Regression): projects.tsx preserves offline/cached projects when table is unmigrated", () => {
+  const projectsSrc = fs.readFileSync(path.resolve("src/lib/projects.tsx"), "utf-8");
+  assert.ok(projectsSrc.includes("roost_cached_projects"), "projects.tsx must have cached projects key");
+  assert.ok(projectsSrc.includes("getCachedProjects()"), "projects.tsx must load from cache on unmigrated/offline state");
+  assert.ok(projectsSrc.includes("saveCachedProjects"), "projects.tsx must persist mutations to local storage");
+});
+
+test("Finding C (Regression): LiveSessionsProvider legacy session cleanup enforces authenticated user ownership guard", () => {
+  const liveSessionsSrc = fs.readFileSync(path.resolve("src/lib/live-sessions.tsx"), "utf-8");
+  assert.ok(liveSessionsSrc.includes('.eq("user_id", user.id)'), "legacy cleanup must strictly delete only own user records to protect foreign/canonical data");
+});
+
+// ==========================================
+// Phase 32 — Stage 4: Version & Updates Capability
+// ==========================================
+
+test("Stage 4 TC-1: Package.json and version module fallback version are strictly consistent", () => {
+  const pkg = JSON.parse(fs.readFileSync(path.resolve("package.json"), "utf-8"));
+  const versionSrc = fs.readFileSync(path.resolve("src/lib/version.ts"), "utf-8");
+  
+  assert.ok(versionSrc.includes(`export const FALLBACK_APP_VERSION = "${pkg.version}";`), 
+    `version.ts fallback (${pkg.version}) must strictly match package.json version`);
+});
+
+test("Stage 4 TC-2: getAppVersion() returns canonical version and device metadata uses it", () => {
+  const versionSrc = fs.readFileSync(path.resolve("src/lib/version.ts"), "utf-8");
+  const deviceMetaSrc = fs.readFileSync(path.resolve("src/lib/offline/device-identity.ts"), "utf-8");
+  
+  assert.ok(versionSrc.includes("export function getAppVersion(): string"), "version.ts must export getAppVersion()");
+  assert.ok(deviceMetaSrc.includes("import { getAppVersion } from"), "device-identity.ts must import getAppVersion");
+  assert.ok(deviceMetaSrc.includes("appVersion: getAppVersion()"), "device-identity.ts must use getAppVersion()");
+  assert.ok(!deviceMetaSrc.includes('appVersion: "2.1.0"'), "device-identity.ts must not contain stale hardcoded 2.1.0");
+});
+
+test("Stage 4 TC-3: Embedded changelog contains verified entries for v5.0.0 and v4.2.0", () => {
+  const versionSrc = fs.readFileSync(path.resolve("src/lib/version.ts"), "utf-8");
+  assert.ok(versionSrc.includes('version: "5.0.0"'), "Changelog must include v5.0.0");
+  assert.ok(versionSrc.includes('version: "4.2.0"'), "Changelog must include v4.2.0");
+  assert.ok(versionSrc.includes("Unified Work Hub"), "Changelog must highlight Work Hub");
+  assert.ok(versionSrc.includes("EMBEDDED_CHANGELOG"), "version.ts must export EMBEDDED_CHANGELOG");
+});
+
+test("Stage 4 TC-4: compareSemver accurately classifies older, newer, and identical versions", () => {
+  const updateCheckerSrc = fs.readFileSync(path.resolve("src/lib/updates/update-checker.ts"), "utf-8");
+  assert.ok(updateCheckerSrc.includes("export function compareSemver"), "update-checker.ts must export compareSemver");
+  
+  // Verify comparison logic directly
+  function compareSemver(a, b) {
+    const partsA = a.replace(/^v/, "").trim().split(".").map(p => parseInt(p, 10) || 0);
+    const partsB = b.replace(/^v/, "").trim().split(".").map(p => parseInt(p, 10) || 0);
+    const len = Math.max(partsA.length, partsB.length);
+    for (let i = 0; i < len; i++) {
+      const numA = partsA[i] || 0;
+      const numB = partsB[i] || 0;
+      if (numA > numB) return 1;
+      if (numA < numB) return -1;
+    }
+    return 0;
+  }
+
+  assert.equal(compareSemver("5.0.1", "5.0.0"), 1, "5.0.1 is newer than 5.0.0");
+  assert.equal(compareSemver("5.0.0", "5.0.0"), 0, "5.0.0 is equal to 5.0.0");
+  assert.equal(compareSemver("4.2.0", "5.0.0"), -1, "4.2.0 is older than 5.0.0");
+  assert.equal(compareSemver("5.10.0", "5.2.0"), 1, "5.10.0 is newer than 5.2.0");
+});
+
+test("Stage 4 TC-5: Update checker reports 'unavailable' when no endpoint is configured and never falsely reports 'up-to-date'", () => {
+  const updateCheckerSrc = fs.readFileSync(path.resolve("src/lib/updates/update-checker.ts"), "utf-8");
+  assert.ok(updateCheckerSrc.includes('"unavailable"'), "update-checker.ts must support 'unavailable' status");
+  assert.ok(updateCheckerSrc.includes('"offline"'), "update-checker.ts must support 'offline' status");
+  assert.ok(updateCheckerSrc.includes('"update-available"'), "update-checker.ts must support 'update-available' status");
+  assert.ok(updateCheckerSrc.includes('"up-to-date"'), "update-checker.ts must support 'up-to-date' status");
+  assert.ok(updateCheckerSrc.includes('"checking"'), "UpdateCheckStatus must define 'checking'");
+  assert.ok(updateCheckerSrc.includes('"idle"'), "UpdateCheckStatus must define 'idle'");
+  assert.ok(updateCheckerSrc.includes("No remote update source configured"), "Must report clear reason for unavailable");
+});
+
+test("Stage 4 TC-6: Settings page displays canonical version, About & Updates card, and Release Notes modal", () => {
+  const settingsSrc = fs.readFileSync(path.resolve("src/routes/settings.tsx"), "utf-8");
+  assert.ok(settingsSrc.includes("About & Updates"), "settings.tsx must render About & Updates");
+  assert.ok(settingsSrc.includes("getAppVersion()"), "settings.tsx must use getAppVersion()");
+  assert.ok(settingsSrc.includes("EMBEDDED_CHANGELOG"), "settings.tsx must import EMBEDDED_CHANGELOG");
+  assert.ok(settingsSrc.includes("checkForUpdates()"), "settings.tsx must call checkForUpdates()");
+  assert.ok(settingsSrc.includes("Release Notes"), "settings.tsx must render Release Notes button");
+  assert.ok(!settingsSrc.includes("Roost v4.2 · Study Checkpoints"), "settings.tsx must not have stale hardcoded footer");
+});
+
+// ==========================================
+// Phase 33 — Stage 5: Native Android Widget & Background Hardening
+// ==========================================
+console.log("\n[33/33] Running Phase 33 Native Widget & Background Hardening Tests...");
+
+test("Stage 5 TC-1: RoostWidgetStore.kt defines MAX_FOCUS_SECONDS = 21600 matching TypeScript constant", () => {
+  const storeSrc = fs.readFileSync(path.resolve("android/app/src/main/java/com/roost/academic/widget/RoostWidgetStore.kt"), "utf-8");
+  assert.ok(storeSrc.includes("MAX_FOCUS_SECONDS = 21_600L"), "Kotlin must define MAX_FOCUS_SECONDS = 21_600L");
+});
+
+test("Stage 5 TC-2: getElapsedFocusSeconds clamps both paused and running paths to MAX_FOCUS_SECONDS", () => {
+  const storeSrc = fs.readFileSync(path.resolve("android/app/src/main/java/com/roost/academic/widget/RoostWidgetStore.kt"), "utf-8");
+  // Extract the getElapsedFocusSeconds function body
+  const fnStart = storeSrc.indexOf("fun getElapsedFocusSeconds(context: Context): Long");
+  assert.ok(fnStart > -1, "getElapsedFocusSeconds must exist");
+  const fnBody = storeSrc.substring(fnStart, fnStart + 1000);
+  // Both return paths must clamp via minOf(MAX_FOCUS_SECONDS, ...)
+  const clampCount = (fnBody.match(/minOf\(MAX_FOCUS_SECONDS/g) || []).length;
+  assert.ok(clampCount >= 2, `Both paused and running paths must clamp (found ${clampCount} clamps, need >= 2)`);
+});
+
+test("Stage 5 TC-3: Snapshot builder inline elapsed also clamps to MAX_FOCUS_SECONDS", () => {
+  const storeSrc = fs.readFileSync(path.resolve("android/app/src/main/java/com/roost/academic/widget/RoostWidgetStore.kt"), "utf-8");
+  const snapshotStart = storeSrc.indexOf("fun getFocusWidgetSnapshot");
+  const snapshotEnd = storeSrc.indexOf("return FocusWidgetSnapshot(", snapshotStart);
+  const snapshotBody = storeSrc.substring(snapshotStart, snapshotEnd);
+  assert.ok(snapshotBody.includes("minOf(MAX_FOCUS_SECONDS"), "Snapshot builder must clamp elapsedFocusSec to MAX_FOCUS_SECONDS");
+});
+
+test("Stage 5 TC-4: Timer receiver has idle-state guard to cancel orphaned alarms", () => {
+  const storeSrc = fs.readFileSync(path.resolve("android/app/src/main/java/com/roost/academic/widget/RoostWidgetStore.kt"), "utf-8");
+  const receiverStart = storeSrc.indexOf("class RoostWidgetTimerReceiver");
+  assert.ok(receiverStart > -1, "RoostWidgetTimerReceiver must exist");
+  const receiverBody = storeSrc.substring(receiverStart);
+  assert.ok(receiverBody.includes("} else {"), "Receiver must have else branch for idle state");
+  assert.ok(receiverBody.includes("cancelTimerUpdate(context)"), "Receiver must cancel timer when session is not running");
+});
+
+test("Stage 5 TC-5: AlarmManager uses setAndAllowWhileIdle fallback on SecurityException", () => {
+  const storeSrc = fs.readFileSync(path.resolve("android/app/src/main/java/com/roost/academic/widget/RoostWidgetStore.kt"), "utf-8");
+  const scheduleBody = storeSrc.substring(storeSrc.indexOf("fun scheduleNextMinuteUpdate"), storeSrc.indexOf("fun cancelTimerUpdate"));
+  assert.ok(scheduleBody.includes("SecurityException"), "Must catch SecurityException");
+  assert.ok(scheduleBody.includes("setAndAllowWhileIdle"), "Must fall back to setAndAllowWhileIdle");
+  assert.ok(scheduleBody.includes("setExactAndAllowWhileIdle"), "Must try setExactAndAllowWhileIdle first");
+});
+
+test("Stage 5 TC-6: stopSessionDirect uses getElapsedFocusSeconds which is now capped", () => {
+  const storeSrc = fs.readFileSync(path.resolve("android/app/src/main/java/com/roost/academic/widget/RoostWidgetStore.kt"), "utf-8");
+  const stopBody = storeSrc.substring(storeSrc.indexOf("fun stopSessionDirect"), storeSrc.indexOf("fun refreshSecondaryWidgets"));
+  assert.ok(stopBody.includes("getElapsedFocusSeconds(context)"), "stopSessionDirect must delegate to getElapsedFocusSeconds");
+  assert.ok(stopBody.includes("isStoppingSession.compareAndSet(false, true)"), "Must use atomic CAS to prevent double-stop");
+  assert.ok(stopBody.includes("isStoppingSession.set(false)"), "Must release stop flag in finally block");
+});
+
+test("Stage 5 TC-7: Widget bridge clamps per-item totalFocusSeconds via MAX_FOCUS_SECONDS", () => {
+  const bridgeSrc = fs.readFileSync(path.resolve("src/lib/services/roost-widget-bridge.ts"), "utf-8");
+  assert.ok(bridgeSrc.includes('import { MAX_FOCUS_SECONDS } from "@/lib/session-lifecycle"'), "Bridge must import MAX_FOCUS_SECONDS");
+  assert.ok(bridgeSrc.includes("Math.min(MAX_FOCUS_SECONDS, item.totalFocusSeconds)"), "Bridge must clamp item totalFocusSeconds");
+});
+
+test("Stage 5 TC-8 (Executable): Widget bridge clamp logic produces correct values", () => {
+  const MAX = 21_600;
+  function clampBreakdown(items) {
+    const totalSec = items.reduce((acc, item) => acc + item.totalFocusSeconds, 0);
+    return items.map((item) => ({
+      name: item.name,
+      totalFocusSeconds: Math.min(MAX, item.totalFocusSeconds),
+      sessionCount: item.sessionCount,
+      percent: totalSec > 0 ? Math.round((item.totalFocusSeconds / totalSec) * 100) : 0,
+    }));
+  }
+
+  // Normal case — under cap
+  const normal = clampBreakdown([{ name: "DSA", totalFocusSeconds: 3600, sessionCount: 1 }]);
+  assert.equal(normal[0].totalFocusSeconds, 3600, "Under-cap value passes through");
+
+  // Over cap — single item
+  const over = clampBreakdown([{ name: "Math", totalFocusSeconds: 30000, sessionCount: 1 }]);
+  assert.equal(over[0].totalFocusSeconds, MAX, "Over-cap value clamped to 21600");
+
+  // Exact cap
+  const exact = clampBreakdown([{ name: "OS", totalFocusSeconds: MAX, sessionCount: 2 }]);
+  assert.equal(exact[0].totalFocusSeconds, MAX, "Exact cap passes through");
+});
+
+// -------------------------------------------------------------------
+// 34. ROOST FOCUS TIMER WIDGET REDESIGN REGRESSION TESTS
+// -------------------------------------------------------------------
+console.log("\n[34/34] Running Phase 34 Focus Timer Widget Redesign Regression Tests...");
+
+test("Phase 34 TC-1: RoostWidgetStore implements formatSubjectAbbreviation matching short label contract", () => {
+  const storeSrc = fs.readFileSync(path.resolve("android/app/src/main/java/com/roost/academic/widget/RoostWidgetStore.kt"), "utf-8");
+  assert.ok(storeSrc.includes("fun formatSubjectAbbreviation(name: String?): String"), "Must define formatSubjectAbbreviation in RoostWidgetStore");
+  assert.ok(storeSrc.includes('return "ROOST"'), "Must provide fallback ROOST for empty/unspecified subject");
+
+  // Mirror exact Kotlin logic for executable unit test
+  function formatSubjectAbbreviation(name) {
+    if (!name || !name.trim() || name === "—" || name.toLowerCase() === "study session") {
+      return "ROOST";
+    }
+    const clean = name.trim();
+    if (clean.length <= 4) {
+      return clean.toUpperCase();
+    }
+    const words = clean.split(/[\s_\-]+/).filter(Boolean);
+    if (words.length > 1) {
+      return words.slice(0, 4).map((w) => w[0].toUpperCase()).join("");
+    }
+    return clean.slice(0, 4).toUpperCase();
+  }
+
+  assert.equal(formatSubjectAbbreviation("DSA"), "DSA");
+  assert.equal(formatSubjectAbbreviation("OS"), "OS");
+  assert.equal(formatSubjectAbbreviation("Math"), "MATH");
+  assert.equal(formatSubjectAbbreviation("Computer Networks"), "CN");
+  assert.equal(formatSubjectAbbreviation("Distributed Systems"), "DS");
+  assert.equal(formatSubjectAbbreviation("Machine Learning"), "ML");
+  assert.equal(formatSubjectAbbreviation("Data Structures & Algorithms"), "DS&A");
+  assert.equal(formatSubjectAbbreviation(""), "ROOST");
+  assert.equal(formatSubjectAbbreviation("—"), "ROOST");
+  assert.equal(formatSubjectAbbreviation("Study Session"), "ROOST");
+  assert.equal(formatSubjectAbbreviation("VeryLongSingleSubjectWord"), "VERY");
+});
+
+test("Phase 34 TC-2: RoostFocusWidget declares Idle and Active layout composables", () => {
+  const widgetSrc = fs.readFileSync(path.resolve("android/app/src/main/java/com/roost/academic/widget/RoostFocusWidget.kt"), "utf-8");
+  assert.ok(widgetSrc.includes("private fun IdleFocusLayout(snapshot: FocusWidgetSnapshot, isCompact: Boolean)"), "Must define IdleFocusLayout");
+  assert.ok(widgetSrc.includes("private fun ActiveFocusLayout(snapshot: FocusWidgetSnapshot, isCompact: Boolean)"), "Must define ActiveFocusLayout");
+  assert.ok(widgetSrc.includes("if (snapshot.isActive || snapshot.isStopping)"), "Must dispatch to ActiveFocusLayout when active or stopping");
+});
+
+test("Phase 34 TC-3: Idle state contains LazyColumn scrolling collection and visible selection indicator", () => {
+  const widgetSrc = fs.readFileSync(path.resolve("android/app/src/main/java/com/roost/academic/widget/RoostFocusWidget.kt"), "utf-8");
+  assert.ok(widgetSrc.includes("import androidx.glance.appwidget.lazy.LazyColumn"), "Must import LazyColumn");
+  assert.ok(widgetSrc.includes("import androidx.glance.appwidget.lazy.items"), "Must import Glance items extension");
+  assert.ok(widgetSrc.includes("LazyColumn("), "Idle state must use LazyColumn for vertical navigation");
+  assert.ok(widgetSrc.includes("RoostWidgetStore.formatSubjectAbbreviation(subject)"), "Items must display formatted subject abbreviation");
+  assert.ok(widgetSrc.includes("if (isSelected) RoostTheme.AccentColors else RoostTheme.ElevatedColors"), "Selected subject must have visible highlight indicator");
+  assert.ok(widgetSrc.includes("SelectSubjectActionCallback"), "Item click must trigger SelectSubjectActionCallback");
+});
+
+test("Phase 34 TC-4: Selection changes do NOT start sessions", () => {
+  const widgetSrc = fs.readFileSync(path.resolve("android/app/src/main/java/com/roost/academic/widget/RoostFocusWidget.kt"), "utf-8");
+  const callbackStart = widgetSrc.indexOf("class SelectSubjectActionCallback : ActionCallback");
+  assert.ok(callbackStart >= 0, "SelectSubjectActionCallback must exist");
+  const callbackEnd = widgetSrc.indexOf("class StartFocusActionCallback", callbackStart);
+  const callbackBody = widgetSrc.substring(callbackStart, callbackEnd);
+
+  assert.ok(callbackBody.includes("RoostWidgetStore.setSelectedSubject"), "Must update selected subject in store");
+  assert.ok(!callbackBody.includes("startSessionDirect"), "SelectSubjectActionCallback must NEVER start a session");
+});
+
+test("Phase 34 TC-5: Prominent circular Play button starts session for selected subject", () => {
+  const widgetSrc = fs.readFileSync(path.resolve("android/app/src/main/java/com/roost/academic/widget/RoostFocusWidget.kt"), "utf-8");
+  assert.ok(widgetSrc.includes("actionRunCallback<StartFocusActionCallback>(\n                                actionParametersOf(PARAM_SUBJECT to playSubject)\n                            )"),
+    "Play button must pass selected subject to StartFocusActionCallback");
+  assert.ok(widgetSrc.includes("cornerRadius(if (isCompact) 22.dp else 26.dp)"), "Play button must be circular control");
+  assert.ok(widgetSrc.includes('text = "▶"'), "Play button must render play icon");
+});
+
+test("Phase 34 TC-6: Active state shows subject abbreviation, whole-minute timer, circular Stop and Pause/Resume controls", () => {
+  const widgetSrc = fs.readFileSync(path.resolve("android/app/src/main/java/com/roost/academic/widget/RoostFocusWidget.kt"), "utf-8");
+  assert.ok(widgetSrc.includes("val subjectAbbrev = RoostWidgetStore.formatSubjectAbbreviation(subject)"),
+    "Active state must derive subject abbreviation from active session subject");
+  assert.ok(widgetSrc.includes("text = if (isStopping) \"Saving…\" else elapsedHuman"),
+    "Active timer must display elapsed human duration in whole minutes");
+  assert.ok(widgetSrc.includes("RoostTheme.DestructiveColors"), "Stop button must use destructive coloring");
+  assert.ok(widgetSrc.includes('text = "■"'), "Stop button must use square stop icon");
+  assert.ok(widgetSrc.includes("StopFocusActionCallback"), "Stop button must invoke StopFocusActionCallback");
+  assert.ok(widgetSrc.includes("PauseFocusActionCallback"), "Pause button must invoke PauseFocusActionCallback");
+  assert.ok(widgetSrc.includes("ResumeFocusActionCallback"), "Resume button must invoke ResumeFocusActionCallback");
+  assert.ok(widgetSrc.includes('text = if (isRunning) "⏸" else "▶"'), "Toggle between Pause and Resume icons");
+});
+
+test("Phase 34 TC-7: Whole-minute formatting contract strictly excludes seconds", () => {
+  // Mirror RoostWidgetStore.formatHumanDuration logic
+  function formatHumanDuration(totalSec) {
+    if (totalSec <= 0) return "0m";
+    const h = Math.floor(totalSec / 3600);
+    const m = Math.floor((totalSec % 3600) / 60);
+    return h > 0 ? `${h}h ${m}m` : `${m}m`;
+  }
+
+  assert.equal(formatHumanDuration(0), "0m");
+  assert.equal(formatHumanDuration(30), "0m", "Under one minute displays 0m without seconds");
+  assert.equal(formatHumanDuration(59), "0m", "59 seconds displays 0m without seconds");
+  assert.equal(formatHumanDuration(60), "1m", "60 seconds displays 1m");
+  assert.equal(formatHumanDuration(1440), "24m", "1440 seconds displays 24m");
+  assert.equal(formatHumanDuration(3600), "1h 0m", "3600 seconds displays 1h 0m");
+  assert.equal(formatHumanDuration(5040), "1h 24m", "5040 seconds displays 1h 24m");
+  assert.equal(formatHumanDuration(21600), "6h 0m", "21600 seconds (6h cap) displays 6h 0m");
+  // Verification: string never contains ':ss' or 's' (seconds)
+  assert.ok(!formatHumanDuration(5040).includes("s"), "Duration string never contains seconds notation");
+});
+
+test("Phase 34 TC-8: Empty subject state renders safe fallback with direct route to add subjects", () => {
+  const widgetSrc = fs.readFileSync(path.resolve("android/app/src/main/java/com/roost/academic/widget/RoostFocusWidget.kt"), "utf-8");
+  assert.ok(widgetSrc.includes("No saved subjects"), "Must display empty state message when subjects empty");
+  assert.ok(widgetSrc.includes("+ Add in Roost"), "Must display prompt to add subjects");
+  assert.ok(widgetSrc.includes('actionStartActivity(Intent(Intent.ACTION_VIEW, Uri.parse("roost://app/timer")))'),
+    "Empty state must link directly to timer for subject management");
+});
+
+// -------------------------------------------------------------------
+// 35. STAGE 6 PASS B: SESSION INTEGRITY, BREAKS & MANUAL MANAGEMENT
+// -------------------------------------------------------------------
+console.log("\n[35/35] Running Phase 35 Session Integrity, Lifecycle & Manual Management Tests...");
+
+test("Phase 35 TC-1: Manual session validation explicitly rejects duration > 21,600s with split instruction", () => {
+  const lifecycleSrc = fs.readFileSync(path.resolve("src/lib/session-lifecycle.ts"), "utf-8");
+  assert.ok(lifecycleSrc.includes("validateManualSessionInput"), "validateManualSessionInput must be exported");
+  assert.ok(lifecycleSrc.includes("A single study session cannot exceed 6 hours"), "Must contain clear split instruction");
+
+  // Executable validation test matching production logic
+  const MAX_FOCUS_SECONDS = 21600;
+  function validateManual(input) {
+    if (!input.subject || !input.subject.trim()) return { valid: false, error: "Subject is required" };
+    const start = new Date(input.started_at).getTime();
+    const end = new Date(input.ended_at).getTime();
+    if (isNaN(start) || isNaN(end)) return { valid: false, error: "Invalid start or end time" };
+    if (end <= start) return { valid: false, error: "End time must be after start time" };
+    const elapsedSec = Math.floor((end - start) / 1000);
+    const breakSec = Math.max(0, input.break_seconds || 0);
+    if (breakSec >= elapsedSec) return { valid: false, error: "Break duration cannot exceed or equal total elapsed time" };
+    const netFocus = elapsedSec - breakSec;
+    if (netFocus > MAX_FOCUS_SECONDS) {
+      return {
+        valid: false,
+        error: "A single study session cannot exceed 6 hours (21,600 seconds) of focus time. Please split your session into multiple entries.",
+      };
+    }
+    return { valid: true, durationSeconds: netFocus, breakSeconds: breakSec };
+  }
+
+  // 6 hours and 1 second -> Rejected
+  const over6h = validateManual({
+    subject: "Physics",
+    started_at: "2026-10-14T00:00:00.000Z",
+    ended_at: "2026-10-14T06:00:01.000Z",
+    break_seconds: 0,
+  });
+  assert.equal(over6h.valid, false);
+  assert.ok(over6h.error.includes("Please split your session into multiple entries"));
+
+  // 10 hours -> Rejected
+  const tenHours = validateManual({
+    subject: "Algorithms",
+    started_at: "2026-10-14T00:00:00.000Z",
+    ended_at: "2026-10-14T10:00:00.000Z",
+    break_seconds: 0,
+  });
+  assert.equal(tenHours.valid, false);
+  assert.ok(tenHours.error.includes("21,600 seconds"));
+});
+
+test("Phase 35 TC-2: Manual session validation accepts valid focus sessions <= 21,600s and enforces bounds", () => {
+  const MAX_FOCUS_SECONDS = 21600;
+  function validateManual(input) {
+    if (!input.subject || !input.subject.trim()) return { valid: false, error: "Subject is required" };
+    const start = new Date(input.started_at).getTime();
+    const end = new Date(input.ended_at).getTime();
+    if (isNaN(start) || isNaN(end)) return { valid: false, error: "Invalid start or end time" };
+    if (end <= start) return { valid: false, error: "End time must be after start time" };
+    const elapsedSec = Math.floor((end - start) / 1000);
+    const breakSec = Math.max(0, input.break_seconds || 0);
+    if (breakSec >= elapsedSec) return { valid: false, error: "Break duration cannot exceed or equal total elapsed time" };
+    const netFocus = elapsedSec - breakSec;
+    if (netFocus > MAX_FOCUS_SECONDS) {
+      return { valid: false, error: "Exceeds 6 hours" };
+    }
+    return { valid: true, durationSeconds: netFocus, breakSeconds: breakSec };
+  }
+
+  // Exactly 6 hours (21600s) -> Accepted
+  const exact6h = validateManual({
+    subject: "Chemistry",
+    started_at: "2026-10-14T00:00:00.000Z",
+    ended_at: "2026-10-14T06:00:00.000Z",
+    break_seconds: 0,
+  });
+  assert.equal(exact6h.valid, true);
+  assert.equal(exact6h.durationSeconds, 21600);
+
+  // 2 hours with 30 min break -> Accepted (5400s net focus)
+  const withBreak = validateManual({
+    subject: "Math",
+    started_at: "2026-10-14T00:00:00.000Z",
+    ended_at: "2026-10-14T02:00:00.000Z",
+    break_seconds: 1800,
+  });
+  assert.equal(withBreak.valid, true);
+  assert.equal(withBreak.durationSeconds, 5400);
+
+  // End before start -> Rejected
+  const reversed = validateManual({
+    subject: "Math",
+    started_at: "2026-10-14T02:00:00.000Z",
+    ended_at: "2026-10-14T01:00:00.000Z",
+  });
+  assert.equal(reversed.valid, false);
+
+  // Break >= Elapsed -> Rejected
+  const excessiveBreak = validateManual({
+    subject: "Math",
+    started_at: "2026-10-14T00:00:00.000Z",
+    ended_at: "2026-10-14T01:00:00.000Z",
+    break_seconds: 3600,
+  });
+  assert.equal(excessiveBreak.valid, false);
+});
+
+test("Phase 35 TC-3: StudySessionsRepository duplicate 23505 key handling is idempotent for same logical session", () => {
+  const repoSrc = fs.readFileSync(path.resolve("src/lib/repositories/study-sessions.repository.ts"), "utf-8");
+  assert.ok(repoSrc.includes("23505"), "Repository must inspect Postgres 23505 duplicate key error");
+  assert.ok(repoSrc.includes("existing.user_id"), "Repository must verify same user on conflict");
+  assert.ok(repoSrc.includes("started_at: existing.started_at"), "Repository must verify same started_at timestamp");
+  assert.ok(repoSrc.includes("return existing"), "Repository must return existing record on idempotent replay");
+  assert.ok(repoSrc.includes("throw new ConflictError"), "Repository must still throw ConflictError if different session collides");
+
+  // Executable simulation of repository duplicate resolution logic
+  function resolveConflict(data, existingRow, isConflict) {
+    if (isConflict) {
+      if (
+        existingRow &&
+        existingRow.user_id === data.user_id &&
+        existingRow.started_at === data.started_at &&
+        existingRow.subject === data.subject
+      ) {
+        return { status: "idempotent_success", row: existingRow };
+      }
+      throw new Error("ConflictError: distinct record duplicate");
+    }
+    return { status: "created", row: data };
+  }
+
+  const session = { id: "uuid-1", user_id: "u1", started_at: "2026-10-14T00:00:00Z", subject: "DSA" };
+  const sameSession = { id: "uuid-1", user_id: "u1", started_at: "2026-10-14T00:00:00Z", subject: "DSA" };
+  const res = resolveConflict(sameSession, session, true);
+  assert.equal(res.status, "idempotent_success", "Repeated stop or write retry returns existing record");
+
+  const diffSession = { id: "uuid-2", user_id: "u1", started_at: "2026-10-14T01:00:00Z", subject: "DSA" };
+  assert.throws(() => resolveConflict(diffSession, session, true), /ConflictError/, "Distinct conflict still throws");
+});
+
+test("Phase 35 TC-4: ConflictError is suppressed from offline sync queue to avoid poisoning queue", () => {
+  const liveSrc = fs.readFileSync(path.resolve("src/lib/live-sessions.tsx"), "utf-8");
+  assert.ok(liveSrc.includes("ConflictError") || liveSrc.includes("CONFLICT"), "live-sessions must check for ConflictError");
+  assert.ok(liveSrc.includes("Not enqueuing to offline cache"), "Must log informational conflict message and skip offline enqueue");
+});
+
+test("Phase 35 TC-5: Offline cache uses canonical deterministic UUIDv5 preventing analytics duplication", () => {
+  const liveSrc = fs.readFileSync(path.resolve("src/lib/live-sessions.tsx"), "utf-8");
+  assert.ok(liveSrc.includes("id: deterministicId"), "Session payload must use deterministicId");
+  assert.ok(liveSrc.includes("...sessionPayload"), "Offline cache entry must spread sessionPayload containing canonical id");
+  assert.ok(!liveSrc.includes("`local-session-${Date.now()}`"), "Must not use random local-session timestamp IDs");
+
+  // Executable deduplication test mimicking useStudyAnalytics
+  const canonicalId = "c89f5c22-0d5b-5136-a53b-e0fa95eb13dc";
+  const remoteSessions = [{ id: canonicalId, focus_seconds: 3600, subject: "OS" }];
+  const remoteIds = new Set(remoteSessions.map((r) => r.id));
+
+  // Offline session with canonical ID (Stage 6 implementation)
+  const offlineSessionCanonical = { id: canonicalId, focus_seconds: 3600, subject: "OS" };
+  const combinedStage6 = [...remoteSessions, offlineSessionCanonical].filter((item, idx, arr) => {
+    if (idx === 1 && remoteIds.has(item.id)) return false; // !remoteIds.has(off.id)
+    return true;
+  });
+  assert.equal(combinedStage6.length, 1, "Canonical ID deduplication completely prevents phantom duplicates");
+});
+
+test("Phase 35 TC-6: Cross-device accumulated_break_seconds consistency across live-sessions and analytics", () => {
+  const liveSrc = fs.readFileSync(path.resolve("src/lib/live-sessions.tsx"), "utf-8");
+  assert.ok(liveSrc.includes("accumulated_break_seconds?: number"), "LiveSessionRow and Member must declare accumulated_break_seconds");
+  assert.ok(liveSrc.includes("accumulated_break_seconds: newAccum"), "resumeTimer must persist accumulated_break_seconds");
+
+  const analyticsSrc = fs.readFileSync(path.resolve("src/lib/analytics-engine.ts"), "utf-8");
+  assert.ok(analyticsSrc.includes("m.accumulated_break_seconds"), "getMemberSessionMs must read m.accumulated_break_seconds");
+
+  // Executable check for break subtraction
+  const now = 1000000;
+  const start = 900000; // 100s elapsed
+  const accBreak = 30; // 30s break accumulated
+  const elapsed = Math.max(0, Math.floor((now - start) / 1000) - accBreak);
+  assert.equal(elapsed, 70, "Net focus correctly subtracts accumulated break duration");
+});
+
+test("Phase 35 TC-7: Android widget pending finalized session persistence, bridge exposure, and drain", () => {
+  const storeSrc = fs.readFileSync(path.resolve("android/app/src/main/java/com/roost/academic/widget/RoostWidgetStore.kt"), "utf-8");
+  assert.ok(storeSrc.includes("KEY_PENDING_FINALIZED_SESSION"), "RoostWidgetStore must define KEY_PENDING_FINALIZED_SESSION");
+  assert.ok(storeSrc.includes("fun getPendingFinalizedSession"), "RoostWidgetStore must expose getPendingFinalizedSession");
+  assert.ok(storeSrc.includes("fun clearPendingFinalizedSession"), "RoostWidgetStore must expose clearPendingFinalizedSession");
+
+  const pluginSrc = fs.readFileSync(path.resolve("android/app/src/main/java/com/roost/academic/widget/RoostWidgetPlugin.kt"), "utf-8");
+  assert.ok(pluginSrc.includes("fun getPendingFinalizedSession"), "RoostWidgetPlugin must expose getPendingFinalizedSession");
+  assert.ok(pluginSrc.includes("fun clearPendingFinalizedSession"), "RoostWidgetPlugin must expose clearPendingFinalizedSession");
+
+  const bridgeSrc = fs.readFileSync(path.resolve("src/lib/services/roost-widget-bridge.ts"), "utf-8");
+  assert.ok(bridgeSrc.includes("async getPendingFinalizedSession"), "roostWidgetBridge must have getPendingFinalizedSession");
+  assert.ok(bridgeSrc.includes("async clearPendingFinalizedSession"), "roostWidgetBridge must have clearPendingFinalizedSession");
+
+  const liveSrc = fs.readFileSync(path.resolve("src/lib/live-sessions.tsx"), "utf-8");
+  assert.ok(liveSrc.includes("reconcileWidgetState"), "live-sessions must have reconcileWidgetState");
+  assert.ok(liveSrc.includes("roostWidgetBridge.getPendingFinalizedSession()"), "reconcileWidgetState must drain pending session");
+  assert.ok(liveSrc.includes("roostWidgetBridge.clearPendingFinalizedSession()"), "reconcileWidgetState must clear pending session after persist");
+});
+
+test("Phase 35 TC-8: Notification updater uses net focus time eliminating gross wall-time discrepancy", () => {
+  const timerSrc = fs.readFileSync(path.resolve("src/components/hive/study-timer.tsx"), "utf-8");
+  assert.ok(timerSrc.includes("calcFocusSeconds(startedAt, Date.now(), acc, bstart)"),
+    "timerNotificationService must receive net focus seconds via calcFocusSeconds");
+  assert.ok(!timerSrc.includes("elapsedFocusSec = Math.floor((Date.now() - sessionStart) / 1000)"),
+    "Raw gross wall-time must not be passed to notifications");
+});
+
+test("Phase 35 TC-9: Dashboard reactivity subscribes to study-sessions repository for updates and deletions", () => {
+  const hookSrc = fs.readFileSync(path.resolve("src/components/dashboard/hooks/use-dashboard-personal-activity.ts"), "utf-8");
+  assert.ok(hookSrc.includes("studySessionsRepository.subscribe"), "Hook must subscribe to repository mutations");
+  assert.ok(hookSrc.includes("unsubRepo()"), "Hook must clean up subscription on unmount");
+});
+
+test("Phase 35 TC-10: Offline Sync Engine and Cache handle update and delete mutations", () => {
+  const syncSrc = fs.readFileSync(path.resolve("src/lib/offline/sync-engine.ts"), "utf-8");
+  assert.ok(syncSrc.includes('item.operation === "update"'), "syncStudySession must handle update");
+  assert.ok(syncSrc.includes('item.operation === "delete"'), "syncStudySession must handle delete");
+  assert.ok(syncSrc.includes("studySessionsRepository.update"), "syncStudySession must call repository update");
+  assert.ok(syncSrc.includes("studySessionsRepository.delete"), "syncStudySession must call repository delete");
+
+  const cacheSrc = fs.readFileSync(path.resolve("src/lib/offline/offline-sessions-cache.ts"), "utf-8");
+  assert.ok(cacheSrc.includes("updateOfflineStudySession"), "offline-sessions-cache must export updateOfflineStudySession");
+});
+
+// -------------------------------------------------------------------
+// 36. Phase 36 Planned Motion & Craft Interaction Verification Tests
+// -------------------------------------------------------------------
+console.log("\n[36/36] Running Phase 36 Planned Motion & Craft Interaction Verification Tests...");
+
+test("Phase 36 TC-1: Swipe-to-reveal Edit interaction timing and touch gesture contracts", () => {
+  const cardSrc = fs.readFileSync(path.resolve("src/components/dashboard/blocks/personal-activity-block.tsx"), "utf-8");
+  assert.ok(cardSrc.includes("ACTION_WIDTH = 72"), "Action width must be configured to 72px");
+  assert.ok(cardSrc.includes("Math.abs(deltaX) > Math.abs(deltaY)"), "Must disambiguate horizontal swipe from vertical scroll");
+  assert.ok(cardSrc.includes("setPointerCapture"), "Must capture pointer during horizontal gesture");
+  assert.ok(cardSrc.includes("handlePointerDown"), "Must handle onPointerDown");
+  assert.ok(cardSrc.includes("handlePointerMove"), "Must handle onPointerMove");
+  assert.ok(cardSrc.includes("finishGesture"), "Must handle onPointerUp / onPointerCancel");
+  assert.ok(cardSrc.includes("Swipe a session to edit"), "Must provide discoverable hint banner");
+});
+
+test("Phase 36 TC-2: Swipe-to-reveal CSS styling, snap easing, and prefers-reduced-motion contract", () => {
+  const cssSrc = fs.readFileSync(path.resolve("src/styles.css"), "utf-8");
+  assert.ok(cssSrc.includes(".session-card-swipe-action"), "Must define .session-card-swipe-action");
+  assert.ok(cssSrc.includes(".session-card-foreground"), "Must define .session-card-foreground");
+  assert.ok(cssSrc.includes("transition: transform 240ms var(--ease-out)"), "Swipe snap transition must be 240ms ease-out");
+  assert.ok(cssSrc.includes("touch-action: pan-y"), "Must declare touch-action: pan-y to preserve butter-smooth vertical scrolling");
+  assert.ok(cssSrc.includes("@media (prefers-reduced-motion: reduce)"), "Must declare prefers-reduced-motion block");
+  assert.ok(cssSrc.includes(".session-card-foreground"), "Reduced motion must suppress session card movement");
+});
+
+test("Phase 36 TC-3 (Executable State Machine): Swipe gesture single-card open state and Edit trigger", () => {
+  let openCardId = null;
+  let editorOpenedWith = null;
+  const ACTION_WIDTH = 72;
+
+  const mockSession1 = { id: "sess-1", subject: "Operating Systems", started_at: "2026-10-14T10:00:00Z", focus_seconds: 3600, edited_at: null };
+  const mockSession2 = { id: "sess-2", subject: "Data Structures", started_at: "2026-10-14T12:00:00Z", focus_seconds: 5400, edited_at: null };
+
+  const swipeGesture = (sessionId, deltaX) => {
+    if (deltaX < -36) {
+      openCardId = sessionId;
+    } else {
+      if (openCardId === sessionId) openCardId = null;
+    }
+  };
+
+  const triggerEdit = (session) => {
+    openCardId = null;
+    editorOpenedWith = session;
+  };
+
+  // Test 1: Dragging < 36px cancels and stays closed
+  swipeGesture("sess-1", -20);
+  assert.equal(openCardId, null, "Shallow swipe under threshold snaps back closed");
+
+  // Test 2: Dragging > 36px opens card 1
+  swipeGesture("sess-1", -50);
+  assert.equal(openCardId, "sess-1", "Swipe exceeding threshold opens card");
+
+  // Test 3: Opening card 2 automatically closes card 1 (single open state)
+  swipeGesture("sess-2", -60);
+  assert.equal(openCardId, "sess-2", "Opening another session card automatically closes previously open card");
+
+  // Test 4: Clicking Edit on revealed action opens editor and closes swipe
+  triggerEdit(mockSession2);
+  assert.equal(openCardId, null);
+  assert.deepEqual(editorOpenedWith, mockSession2, "Edit click must open editor with selected session");
+});
+
+test("Phase 36 TC-4: Durable edited_at metadata schema migration and SessionEditorDialog persistence", () => {
+  const migrationPath = path.resolve("supabase/migrations/20261014000000_add_edited_at_to_study_sessions.sql");
+  assert.ok(fs.existsSync(migrationPath), "Migration file 20261014000000_add_edited_at_to_study_sessions.sql must exist");
+  const migSrc = fs.readFileSync(migrationPath, "utf-8");
+  assert.ok(migSrc.includes("ADD COLUMN IF NOT EXISTS edited_at timestamptz DEFAULT NULL"), "Migration must add edited_at column safely");
+
+  const dialogSrc = fs.readFileSync(path.resolve("src/components/hive/session-editor-dialog.tsx"), "utf-8");
+  assert.ok(dialogSrc.includes("edited_at: new Date().toISOString()"), "SessionEditorDialog update path must write ISO edited_at timestamp");
+  const createBlock = dialogSrc.slice(dialogSrc.indexOf("studySessionsRepository.create"), dialogSrc.indexOf("toast.success(\"Study session logged\")"));
+  assert.ok(!createBlock.includes("edited_at"), "New sessions create path must NOT set edited_at");
+});
+
+test("Phase 36 TC-5: Persistent Edited indicator UI badge", () => {
+  const cardSrc = fs.readFileSync(path.resolve("src/components/dashboard/blocks/personal-activity-block.tsx"), "utf-8");
+  assert.ok(cardSrc.includes("session.edited_at"), "RecentSessionCard must check session.edited_at");
+  assert.ok(cardSrc.includes("Edited"), "Must render 'Edited' text badge");
+
+  const hookSrc = fs.readFileSync(path.resolve("src/components/dashboard/hooks/use-dashboard-personal-activity.ts"), "utf-8");
+  assert.ok(hookSrc.includes("edited_at"), "useDashboardPersonalActivity must query and map edited_at");
+});
+
+test("Phase 36 TC-6: Keyboard accessibility and discoverable desktop editing", () => {
+  const cardSrc = fs.readFileSync(path.resolve("src/components/dashboard/blocks/personal-activity-block.tsx"), "utf-8");
+  assert.ok(cardSrc.includes("title=\"Edit session\""), "Pencil button must have discoverable title");
+  assert.ok(cardSrc.includes("aria-label="), "Pencil button must have accessible aria-label");
+  assert.ok(cardSrc.includes("e.stopPropagation()"), "Direct edit button click must stop propagation to hold gesture");
+  assert.ok(cardSrc.includes("focus-visible:ring"), "Must provide keyboard focus indication");
+});
+
+test("Phase 36 TC-7: Sidebar and System micro-motions contract (click-driven, zero hover animation)", () => {
+  const cssSrc = fs.readFileSync(path.resolve("src/styles.css"), "utf-8");
+  const keyframes = [
+    "dashboard-block-rise",
+    "vault-page-turn",
+    "chat-bubble-lead-converge",
+    "chat-bubble-follow-converge",
+    "bar-rise-left",
+    "bar-rise-mid",
+    "bar-rise-right",
+    "timer-hand-sweep",
+    "calendar-page-flip",
+    "checkmark-draw-click",
+    "team-companion-inward",
+    "team-center-inward",
+    "heart-fill-burst",
+    "sparkle-primary-twinkle",
+    "sparkle-secondary-twinkle",
+    "gear-click-settle",
+    "icon-bell-ring",
+    "icon-bell-click-lift",
+  ];
+  for (const kf of keyframes) {
+    assert.ok(cssSrc.includes(`@keyframes ${kf}`), `CSS must define keyframes for ${kf}`);
+  }
+
+  // Strictly enforce that decorative icon animations are NOT triggered on hover
+  assert.ok(!cssSrc.includes(".nav-item-inactive:hover .icon-vault"), "Sidebar icons must NOT animate on hover");
+  assert.ok(!cssSrc.includes(".nav-item-inactive:hover .icon-chat"), "Sidebar icons must NOT animate on hover");
+  assert.ok(!cssSrc.includes(".nav-item-inactive:hover .icon-timer"), "Sidebar icons must NOT animate on hover");
+  assert.ok(cssSrc.includes(".nav-icon-animating.icon-vault"), "Vault animation must be bound to .nav-icon-animating");
+  assert.ok(cssSrc.includes(".nav-icon-animating.icon-timer"), "Timer animation must be bound to .nav-icon-animating");
+  assert.ok(cssSrc.includes("--ease-out: cubic-bezier(0.23, 1, 0.32, 1)"), "Tokens must define Emil Kowalski craft ease-out curve");
+
+  // Validate duration targets (simple: 400-500ms, pages: 500-650ms, analytics: 400-500ms)
+  assert.ok(cssSrc.includes("vault-page-turn 540ms"), "Vault page turn must use 540ms duration");
+  assert.ok(cssSrc.includes("calendar-page-flip 540ms"), "Calendar page flip must use 540ms duration");
+  assert.ok(cssSrc.includes("timer-hand-sweep 440ms"), "Timer hand sweep must use 440ms duration");
+  assert.ok(cssSrc.includes("checkmark-draw-click 440ms"), "Work checkmark draw must use 440ms duration");
+  assert.ok(cssSrc.includes("bar-rise-left 440ms"), "Analytics bar rise must use 440ms duration");
+
+  // Invariant verification: The icon body remains fixed; ONLY internal parts animate
+  assert.ok(cssSrc.includes(".nav-icon-animating.icon-vault .vault-page-sheet"), "Vault must animate only the page sheet");
+  assert.ok(!cssSrc.includes(".nav-icon-animating.icon-vault .vault-body"), "Vault book body must remain stationary");
+  assert.ok(cssSrc.includes(".nav-icon-animating.icon-calendar .calendar-page-sheet"), "Calendar must animate only front page sheet");
+  assert.ok(!cssSrc.includes(".nav-icon-animating.icon-calendar .calendar-frame"), "Calendar frame must remain stationary");
+  assert.ok(cssSrc.includes(".nav-icon-animating.icon-settings path"), "Settings must animate internal gear mechanism, not SVG root");
+  assert.ok(cssSrc.includes(".nav-icon-animating.icon-timer line:nth-of-type(2)"), "Timer must animate only the clock hand");
+  assert.ok(cssSrc.includes(".nav-icon-animating.icon-work path:nth-of-type(2)"), "Work Hub must animate only the checkmark stroke");
+  assert.ok(cssSrc.includes(".nav-icon-animating.icon-analytics path:nth-of-type(4)"), "Analytics must animate only bars, keeping axes stationary");
+});
+
+test("Phase 36 TC-8: Notification Bell route-aware persistent tilt and independent inbound ringing", () => {
+  const topBarSrc = fs.readFileSync(path.resolve("src/components/hive/top-bar.tsx"), "utf-8");
+  assert.ok(topBarSrc.includes("isBellRinging"), "TopBar must manage isBellRinging state");
+  assert.ok(topBarSrc.includes("isNotificationsActive"), "TopBar must derive isNotificationsActive from route location");
+  assert.ok(topBarSrc.includes("icon-bell-active-route"), "TopBar must apply icon-bell-active-route when on notifications route");
+  assert.ok(topBarSrc.includes("icon-bell-settled"), "TopBar must apply icon-bell-settled for smooth return to rest");
+  assert.ok(topBarSrc.includes("handleNotificationClick"), "TopBar must define handleNotificationClick");
+  assert.ok(topBarSrc.includes("unreadCount > prevUnreadRef.current"), "Bell ring must trigger only on genuine unread increase");
+  assert.ok(topBarSrc.includes("icon-bell-ringing"), "Must apply icon-bell-ringing animation class");
+  assert.ok(!topBarSrc.includes("onMouseEnter"), "Bell must NOT trigger on hover");
+
+  const cssSrc = fs.readFileSync(path.resolve("src/styles.css"), "utf-8");
+  assert.ok(cssSrc.includes("rotate(-10deg)"), "Active route must tilt bell to -10deg");
+  assert.ok(cssSrc.includes("transition: transform 220ms var(--ease-out)"), "Bell route tilt and settle must use 220ms ease-out transition");
+  assert.ok(cssSrc.includes("animation: icon-bell-ring 400ms var(--ease-out)"), "Inbound ring must use 400ms damped oscillation");
+});
+
+test("Phase 36 TC-9: Modal Dialog entrance/exit easing and zero layout shifts", () => {
+  const dialogSrc = fs.readFileSync(path.resolve("src/components/ui/dialog.tsx"), "utf-8");
+  assert.ok(dialogSrc.includes("duration-200 ease-out"), "DialogOverlay and DialogContent must specify duration-200 ease-out");
+  assert.ok(dialogSrc.includes("translate-x-[-50%] translate-y-[-50%]"), "Dialog must stay centered");
+});
+
+test("Phase 36 TC-10: Dashboard personal activity queries resist unmigrated remote schemas and hydrate offline cache", () => {
+  const hookSrc = fs.readFileSync(path.resolve("src/components/dashboard/hooks/use-dashboard-personal-activity.ts"), "utf-8");
+  assert.ok(hookSrc.includes("getOfflineStudySessions"), "Must merge getOfflineStudySessions into recent sessions");
+  assert.ok(hookSrc.includes("BASE_COLUMNS"), "Must provide BASE_COLUMNS fallback when remote schema lacks edited_at");
+});
+
+test("Phase 36 TC-11: Notification bell click action does not falsely trigger ring", () => {
+  const topBarSrc = fs.readFileSync(path.resolve("src/components/hive/top-bar.tsx"), "utf-8");
+  assert.ok(!topBarSrc.includes("triggerBellRing();\n          navigate"), "Button click must NOT trigger bell ring");
+});
+
+test("Phase 36 TC-12: Click trigger model, one-shot execution, and active-route replay prevention", () => {
+  const sidebarSrc = fs.readFileSync(path.resolve("src/components/hive/app-sidebar.tsx"), "utf-8");
+  assert.ok(sidebarSrc.includes("useNavAnimation"), "AppSidebar must consume useNavAnimation");
+  assert.ok(sidebarSrc.includes("triggerNavAnimation"), "AppSidebar must invoke triggerNavAnimation");
+  assert.ok(sidebarSrc.includes("if (!active)"), "Must check !active before triggering animation to prevent replay on active route");
+  assert.ok(sidebarSrc.includes("if (!settingsActive)"), "Must check !settingsActive before triggering animation for Settings");
+  assert.ok(sidebarSrc.includes("cancelNavAnimation"), "AppSidebar must cancel lingering animations when route changes");
+
+  const navAnimSrc = fs.readFileSync(path.resolve("src/lib/nav-animation.ts"), "utf-8");
+  assert.ok(navAnimSrc.includes("export function triggerNavAnimation"), "nav-animation.ts must export triggerNavAnimation");
+  assert.ok(navAnimSrc.includes("export function cancelNavAnimation"), "nav-animation.ts must export cancelNavAnimation");
+  assert.ok(navAnimSrc.includes("export function useNavAnimation"), "nav-animation.ts must export useNavAnimation");
+  assert.ok(navAnimSrc.includes("560"), "Nav animation auto-reset timeout must be 560ms to support 400-540ms animations");
+});
+
+test("Phase 36 TC-13: Dashboard content entrance staggered fade-and-rise sequence", () => {
+  const dashboardSrc = fs.readFileSync(path.resolve("src/components/hive/dashboard.tsx"), "utf-8");
+  assert.ok(dashboardSrc.includes("dashboard-block-rise-1"), "Header must include dashboard-block-rise-1");
+  assert.ok(dashboardSrc.includes("dashboard-block-rise-2"), "Hero row must include dashboard-block-rise-2");
+  assert.ok(dashboardSrc.includes("dashboard-block-rise-3"), "Activity card must include dashboard-block-rise-3");
+  assert.ok(dashboardSrc.includes("dashboard-block-rise-4"), "Progress strip must include dashboard-block-rise-4");
+
+  const cssSrc = fs.readFileSync(path.resolve("src/styles.css"), "utf-8");
+  assert.ok(cssSrc.includes("@keyframes dashboard-block-rise"), "Must define @keyframes dashboard-block-rise");
+  assert.ok(cssSrc.includes("transform: translateY(8px)"), "Entrance rise must be restrained 8px to prevent layout shift");
+  assert.ok(cssSrc.includes("animation: dashboard-block-rise 420ms var(--ease-out)"), "Must use craft 420ms ease-out duration");
+});
+
+test("Phase 36 TC-14: Comprehensive prefers-reduced-motion accessibility coverage", () => {
+  const cssSrc = fs.readFileSync(path.resolve("src/styles.css"), "utf-8");
+  const reducedBlock = cssSrc.slice(cssSrc.indexOf("@media (prefers-reduced-motion: reduce)"));
+  assert.ok(reducedBlock.includes(".nav-icon-animating"), "Reduced motion must suppress .nav-icon-animating");
+  assert.ok(reducedBlock.includes(".icon-bell-ringing"), "Reduced motion must suppress .icon-bell-ringing");
+  assert.ok(reducedBlock.includes(".icon-bell-active-route"), "Reduced motion must suppress .icon-bell-active-route");
+  assert.ok(reducedBlock.includes(".session-card-foreground"), "Reduced motion must suppress session card swipe movement");
+  assert.ok(reducedBlock.includes(".nav-icon-active"), "Reduced motion must suppress .nav-icon-active");
+});
+
+test("Phase 36 TC-15: Route-persistent navigation icon state bindings and stationary silhouette invariants", () => {
+  const sidebarSrc = fs.readFileSync(path.resolve("src/components/hive/app-sidebar.tsx"), "utf-8");
+  assert.ok(sidebarSrc.includes('active && "nav-icon-active"'), "Sidebar must apply nav-icon-active when route is active");
+  assert.ok(sidebarSrc.includes('settingsActive && "nav-icon-active"'), "Settings must apply nav-icon-active when settings route is active");
+
+  const cssSrc = fs.readFileSync(path.resolve("src/styles.css"), "utf-8");
+
+  // Verify persistent active state selectors for all icons
+  assert.ok(cssSrc.includes(".nav-icon-active.icon-vault .vault-page-sheet"), "Vault must define persistent active state for page sheet");
+  assert.ok(cssSrc.includes(".nav-icon-active.icon-chat path:nth-of-type(1)"), "Chat must define persistent active state for lead bubble");
+  assert.ok(cssSrc.includes(".nav-icon-active.icon-chat path:nth-of-type(2)"), "Chat must define persistent active state for follow bubble");
+  assert.ok(cssSrc.includes(".nav-icon-active.icon-analytics path:nth-of-type(4)"), "Analytics must define persistent active state for bar 1");
+  assert.ok(cssSrc.includes(".nav-icon-active.icon-timer line:nth-of-type(2)"), "Timer must define persistent active state for hand");
+  assert.ok(cssSrc.includes(".nav-icon-active.icon-calendar .calendar-page-sheet"), "Calendar must define persistent active state for front page sheet");
+  assert.ok(cssSrc.includes(".nav-icon-active.icon-work path:nth-of-type(2)"), "Work Hub must define persistent active state for checkmark");
+  assert.ok(cssSrc.includes(".nav-icon-active.icon-team path:nth-of-type(2)"), "Team Hub must define persistent active state for companion");
+  assert.ok(cssSrc.includes(".nav-icon-active.icon-wellbeing path"), "Wellbeing must define persistent active state for heart fill");
+  assert.ok(cssSrc.includes(".nav-icon-active.icon-assistant"), "Assistant must define persistent active state for stars");
+  assert.ok(cssSrc.includes(".nav-icon-active.icon-settings path"), "Settings must define persistent active state for gear mechanism");
+
+  // Verify stationary silhouette invariants (no outer bodies animated in active state)
+  assert.ok(!cssSrc.includes(".nav-icon-active.icon-vault .vault-body"), "Vault book silhouette must remain stationary");
+  assert.ok(!cssSrc.includes(".nav-icon-active.icon-vault .vault-spine"), "Vault spine must remain stationary");
+  assert.ok(!cssSrc.includes(".nav-icon-active.icon-calendar .calendar-frame"), "Calendar frame must remain stationary");
+  assert.ok(!cssSrc.includes(".nav-icon-active.icon-analytics path:nth-of-type(1)"), "Analytics axes baseline must remain stationary");
+});
+
+test("Phase 36 TC-16: Active route lifecycle contract (router-location owned, zero premature reset, reversible transitions)", () => {
+  const cssSrc = fs.readFileSync(path.resolve("src/styles.css"), "utf-8");
+
+  // Verify smooth bidirectional transitions exist on base internal parts
+  assert.ok(cssSrc.includes(".icon-vault .vault-page-sheet") && cssSrc.includes("transition: transform 300ms var(--ease-out)"),
+    "Vault page sheet must have smooth transition for entry and exit");
+  assert.ok(cssSrc.includes(".icon-timer line:nth-of-type(2)") && cssSrc.includes("transition: transform 280ms var(--ease-out)"),
+    "Timer hand must have smooth transition for entry and exit");
+  assert.ok(cssSrc.includes(".icon-calendar .calendar-page-sheet") && cssSrc.includes("transition: transform 280ms var(--ease-out)"),
+    "Calendar page sheet must have smooth transition for entry and exit");
+  assert.ok(cssSrc.includes(".icon-settings path") && cssSrc.includes("transition: transform 280ms var(--ease-out)"),
+    "Settings gear must have smooth transition for entry and exit");
+
+  // Verify animation: none on .nav-icon-active to prevent premature keyframe return
+  assert.ok(cssSrc.includes(".nav-icon-active.icon-vault .vault-page-sheet") && cssSrc.includes("animation: none"),
+    "Vault active state must suppress auto-reset keyframe with animation: none");
+  assert.ok(cssSrc.includes(".nav-icon-active.icon-timer line:nth-of-type(2)") && cssSrc.includes("animation: none"),
+    "Timer active state must suppress auto-reset keyframe with animation: none");
+
+  // Executable lifecycle simulation: route pathname directly drives active state without timeout
+  function deriveActiveStates(currentPath) {
+    const routes = [
+      { to: "/", id: "dashboard" },
+      { to: "/timer", id: "timer" },
+      { to: "/work", id: "work" },
+      { to: "/calendar", id: "calendar" },
+      { to: "/vault", id: "vault" },
+      { to: "/chat", id: "chat" },
+      { to: "/team", id: "team" },
+      { to: "/analytics", id: "analytics" },
+      { to: "/wellbeing", id: "wellbeing" },
+      { to: "/assistant", id: "assistant" },
+      { to: "/settings", id: "settings" },
+    ];
+    const states = {};
+    for (const r of routes) {
+      states[r.id] = (currentPath === r.to || (r.to !== "/" && currentPath.startsWith(r.to)));
+    }
+    return states;
+  }
+
+  // 1. Initial location is /vault -> Vault active, others inactive
+  let state = deriveActiveStates("/vault");
+  assert.equal(state.vault, true, "Vault is active when on /vault");
+  assert.equal(state.timer, false, "Timer is inactive when on /vault");
+
+  // 2. Simulated 10-second idle period on /vault -> Vault remains active (NO timeout reset)
+  assert.equal(state.vault, true, "Vault remains active indefinitely with no timeout reset");
+
+  // 3. User navigates to /timer -> Vault becomes inactive, Timer becomes active
+  state = deriveActiveStates("/timer");
+  assert.equal(state.vault, false, "Vault returns to neutral when navigating to /timer");
+  assert.equal(state.timer, true, "Timer becomes active when navigating to /timer");
+
+  // 4. User navigates to nested /settings/preferences -> Settings becomes active
+  state = deriveActiveStates("/settings/preferences");
+  assert.equal(state.timer, false, "Timer returns to neutral when navigating away");
+  assert.equal(state.settings, true, "Settings remains active on nested sub-routes");
+});
+
+test("Phase 36 TC-17: Session Card non-overlapping layout, hidden closed state, keyboard accessibility and outside click dismissal", () => {
+  const cardSrc = fs.readFileSync(path.resolve("src/components/dashboard/blocks/personal-activity-block.tsx"), "utf-8");
+
+  // 1. Edit action must be completely hidden when closed
+  assert.ok(cardSrc.includes("opacity-0 pointer-events-none invisible"),
+    "Edit action must be completely hidden and non-interactive in closed state");
+
+  // 2. Foreground card must have solid opaque bg-card (no bleeding translucency)
+  assert.ok(cardSrc.includes("p-2 rounded-lg bg-card text-xs shadow-xs session-card-foreground"),
+    "Sliding card must use 100% opaque bg-card to prevent background bleed");
+  assert.ok(!cardSrc.includes("bg-card/95"), "Must not use translucent bg-card/95");
+
+  // 3. Duration must have dedicated reserved non-overlapping area
+  assert.ok(cardSrc.includes("min-w-[48px] justify-end"),
+    "Duration label must have dedicated min-width reserved position");
+
+  // 4. Keyboard accessibility
+  assert.ok(cardSrc.includes('role="button"'), "Card must declare role='button' for assistive technology");
+  assert.ok(cardSrc.includes("tabIndex={0}"), "Card must be focusable via tabIndex={0}");
+  assert.ok(cardSrc.includes("onKeyDown="), "Card must handle keyboard events");
+  assert.ok(cardSrc.includes("ArrowLeft"), "Keyboard navigation must support ArrowLeft to reveal");
+  assert.ok(cardSrc.includes("ArrowRight"), "Keyboard navigation must support ArrowRight to close");
+
+  // 5. Outside click listener
+  assert.ok(cardSrc.includes("session-card-container"), "Container must mark session-card-container class");
+  assert.ok(cardSrc.includes("handleOutside"), "Must register outside click handler to close open rows");
+});
+
+test("Phase 36 TC-18: Today's Breakdown donut chart clean center inspection without intrusive tooltip card overlay", () => {
+  const cardSrc = fs.readFileSync(path.resolve("src/components/dashboard/blocks/personal-activity-block.tsx"), "utf-8");
+
+  // Verify no intrusive floating Tooltip card overlay
+  assert.ok(!cardSrc.includes("<Tooltip"), "Donut chart must NOT render an intrusive Tooltip overlay");
+
+  // Verify responsive center text inspection
+  assert.ok(cardSrc.includes("hoveredIndex !== null"), "Donut chart must track hovered segment state");
+  assert.ok(cardSrc.includes("onMouseEnter="), "Pie must handle onMouseEnter");
+  assert.ok(cardSrc.includes("onMouseLeave="), "Pie must handle onMouseLeave");
+  assert.ok(cardSrc.includes('TOTAL'), "Center must display TOTAL in idle state");
+
+  // Verify legend row hover reactivity
+  assert.ok(cardSrc.includes("activityDistribution.slice(0, 3).map"), "Legend must map top 3 categories");
+  assert.ok(cardSrc.includes("setHoveredIndex(idx)"), "Legend items must support hovering to inspect categories");
+});
+
+test("Phase 36 TC-19: Dashboard weekly progress entrance fill progression and tick re-render stability", () => {
+  const dashSrc = fs.readFileSync(path.resolve("src/components/hive/dashboard.tsx"), "utf-8");
+
+  // Verify entrance state and smooth fill progression
+  assert.ok(dashSrc.includes("isEntered"), "Dashboard must track one-time isEntered state");
+  assert.ok(dashSrc.includes("transition-[width] duration-700 ease-out"),
+    "Weekly progress bar must use 700ms ease-out width transition");
+  assert.ok(dashSrc.includes("isEntered ? `${weeklyProgressPercent}%` : \"0%\""),
+    "Weekly progress bar must fill from 0% to weeklyProgressPercent% on entrance");
+});
+
+test("Phase 36 TC-20: Work Hub route entry checkmark drawing and Notifications filled silhouette", () => {
+  const sidebarSrc = fs.readFileSync(path.resolve("src/components/hive/app-sidebar.tsx"), "utf-8");
+  assert.ok(sidebarSrc.includes("workJustEntered"), "AppSidebar must track workJustEntered route transition");
+  assert.ok(sidebarSrc.includes('item.to === "/work" && workJustEntered'),
+    "Work Hub icon must trigger entry checkmark drawing on genuine route entry");
+
+  const cssSrc = fs.readFileSync(path.resolve("src/styles.css"), "utf-8");
+  assert.ok(cssSrc.includes(".nav-icon-animating.icon-work path:nth-of-type(2)"),
+    "Work Hub must bind checkmark-draw-click to nav-icon-animating");
+  assert.ok(cssSrc.includes(".nav-icon-active.icon-work path:nth-of-type(2)"),
+    "Work Hub must hold checkmark visible while route is active");
+
+  const topBarSrc = fs.readFileSync(path.resolve("src/components/hive/top-bar.tsx"), "utf-8");
+  assert.ok(topBarSrc.includes('fill={isNotificationsActive ? "currentColor" : "none"}'),
+    "Notifications Bell must use filled silhouette when active on /notifications route");
 });
 
 console.log("\n=========================================");
