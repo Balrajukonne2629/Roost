@@ -1,0 +1,189 @@
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { useState } from "react";
+import { toast } from "sonner";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { useAuth } from "@/hooks/use-auth";
+import { useSessions } from "@/hooks/use-sessions";
+import { useTeam } from "@/hooks/use-team";
+import { buildSessionsCsv } from "@/lib/csv-export";
+import {
+  isOldPasswordLocked,
+  MIN_PASSWORD_LENGTH,
+  recordOldPasswordFailure,
+} from "@/lib/password-flow";
+import { useTheme } from "@/lib/theme";
+import { APP_VERSION, isNewerVersion, type ReleaseInfo } from "@/lib/updates";
+
+export const Route = createFileRoute("/settings")({
+  component: SettingsPage,
+});
+
+function SettingsPage() {
+  const { user, changePassword, signOut } = useAuth();
+  const { team } = useTeam(user?.id, user?.email);
+  const { sessions } = useSessions(user?.id, team?.id);
+  const { theme, toggle } = useTheme();
+
+  const [oldPassword, setOldPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [pwFailures, setPwFailures] = useState(0);
+  const [lockedUntilMs, setLockedUntilMs] = useState<number | null>(null);
+  const [latest, setLatest] = useState<ReleaseInfo | null>(null);
+  const [checking, setChecking] = useState(false);
+
+  const hasUpdate = latest ? isNewerVersion(latest.version, APP_VERSION) : false;
+
+  async function handleCheckUpdates() {
+    setChecking(true);
+    try {
+      const repoUrl = import.meta.env.VITE_RELEASES_MANIFEST_URL;
+      if (!repoUrl) {
+        setLatest({ version: APP_VERSION, notes: "Up to date (local build).", url: "" });
+        toast.info(`Running v${APP_VERSION}`);
+        return;
+      }
+      const res = await fetch(repoUrl);
+      if (!res.ok) throw new Error(`Update check failed (${res.status})`);
+      const data = (await res.json()) as ReleaseInfo;
+      setLatest(data);
+      toast.success(
+        isNewerVersion(data.version, APP_VERSION)
+          ? `Update available: v${data.version}`
+          : "You are on the latest version"
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not check updates");
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  function handleExportCsv() {
+    const csv = buildSessionsCsv(sessions);
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "roost-study-history.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+    toast.success(`Exported ${sessions.length} session(s)`);
+  }
+
+  return (
+    <div className="mx-auto max-w-xl space-y-5">
+      <section className="space-y-3 rounded-xl border border-border bg-card p-5">
+        <div className="flex items-center justify-between">
+          <div>
+            <h2 className="text-base font-semibold">App version</h2>
+            <p className="text-sm text-muted-foreground">Current: v{APP_VERSION}</p>
+          </div>
+          {hasUpdate && <Badge>Update: v{latest?.version}</Badge>}
+        </div>
+        {latest?.notes && <p className="text-xs text-muted-foreground">{latest.notes}</p>}
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" onClick={handleCheckUpdates} disabled={checking}>
+            {checking ? "Checking…" : "Check for updates"}
+          </Button>
+          {hasUpdate && latest?.url && (
+            <Button onClick={() => window.open(latest.url, "_blank", "noopener,noreferrer")}>
+              Download update
+            </Button>
+          )}
+        </div>
+      </section>
+
+      <section className="space-y-3 rounded-xl border border-border bg-card p-5">
+        <h2 className="text-base font-semibold">Appearance & Notifications</h2>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" onClick={toggle}>
+            Theme: {theme}
+          </Button>
+          <Button asChild variant="outline">
+            <Link to="/notifications">Notification preferences</Link>
+          </Button>
+        </div>
+      </section>
+
+      {user && (
+        <>
+          <section className="space-y-3 rounded-xl border border-border bg-card p-5">
+            <h2 className="text-base font-semibold">Data & Team</h2>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" onClick={handleExportCsv}>
+                Export study history (CSV)
+              </Button>
+              <Button asChild variant="outline">
+                <Link to={team ? "/team" : "/onboarding"}>
+                  {team ? `Team: ${team.name}` : "Join or create team"}
+                </Link>
+              </Button>
+            </div>
+          </section>
+
+          <form
+            className="space-y-3 rounded-xl border border-border bg-card p-5"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const now = Date.now();
+              if (isOldPasswordLocked(lockedUntilMs, now)) {
+                const waitSec = Math.ceil((lockedUntilMs! - now) / 1000);
+                toast.error(`Too many attempts. Wait ${waitSec}s.`);
+                return;
+              }
+              void changePassword(oldPassword, newPassword)
+                .then(() => {
+                  toast.success("Password updated");
+                  setOldPassword("");
+                  setNewPassword("");
+                  setPwFailures(0);
+                  setLockedUntilMs(null);
+                })
+                .catch((err) => {
+                  if (err instanceof Error && err.message === "Old password incorrect") {
+                    const next = recordOldPasswordFailure(pwFailures, Date.now());
+                    setPwFailures(next.failures);
+                    setLockedUntilMs(next.lockedUntilMs);
+                  }
+                  toast.error(err instanceof Error ? err.message : "Password update failed");
+                });
+            }}
+          >
+            <Label htmlFor="old-pw">Change password</Label>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <Input
+                id="old-pw"
+                type="password"
+                required
+                placeholder="Old password"
+                value={oldPassword}
+                onChange={(e) => setOldPassword(e.target.value)}
+              />
+              <Input
+                id="new-pw"
+                type="password"
+                minLength={MIN_PASSWORD_LENGTH}
+                required
+                placeholder={`New password (min ${MIN_PASSWORD_LENGTH} chars)`}
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+              />
+            </div>
+            <Button type="submit">Update</Button>
+          </form>
+
+          <Button
+            variant="destructive"
+            className="w-full"
+            onClick={() => void signOut().then(() => toast.success("Signed out"))}
+          >
+            Sign out
+          </Button>
+        </>
+      )}
+    </div>
+  );
+}

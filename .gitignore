@@ -1,0 +1,15 @@
+node_modules
+dist
+.env
+.env.*
+!.env.example
+*.local
+src/routeTree.gen.ts
+.mail-preview/
+*.pem
+*.key
+*.jks
+*.keystore
+*.p12
+.tanstack/
+src-tauri/target/
