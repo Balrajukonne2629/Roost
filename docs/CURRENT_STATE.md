@@ -1,5 +1,9 @@
 # Roost takeover · 19 December 2026
 
+## Task 2 update after the handoff
+
+Migration 0019 locks calendar creator_id for everyone, including admins and service_role. Active admins can still edit and delete shared events. Departed users cannot delete their own personal events from their former team. The regression script is scripts/test-rls-calendar-owner.mjs.
+
 ## Task 1 update after the handoff
 
 Notification creation is backend-only after 0018; no creator exists yet. Follow-up: SECURITY DEFINER triggers for task assignment, join requests, announcements.

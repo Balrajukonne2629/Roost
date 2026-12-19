@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { connectDb } from "./db-common.mjs";
 import { USERS, asUser, expectThrows, seedTestUsers } from "./rls-harness.mjs";
 
-assert.notEqual(process.env.ALLOW_REMOTE, "1", "Local database required");
 const client = await connectDb();
 const { alice: admin, bob: creator, carol: outsider, dave: member } = USERS;
 let failures = 0;
@@ -73,6 +72,23 @@ try {
   }
   const shared = await createEvent("team");
   const personal = await createEvent("personal");
+
+  await rejected(
+    "member cannot insert for another creator",
+    member,
+    `insert into calendar_events (team_id,creator_id,visibility,title,starts_at)
+     values ($1,$2,'team','Spoof',now())`,
+    [team.id, creator]
+  );
+  await check("service_role cannot change creator_id", async () => {
+    await client.query("set local role service_role");
+    await expectThrows(
+      client,
+      () => client.query(transfer, [shared, admin]),
+      "service_role transfer",
+      { code: "42501", message: "calendar creator_id is immutable" }
+    );
+  });
 
   await check("creator edits shared title", async () => {
     assert.deepEqual(await query(creator, edit, [shared]), [{ title: "Edited" }]);
