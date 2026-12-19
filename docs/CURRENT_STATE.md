@@ -1,5 +1,11 @@
 # Roost takeover · 19 December 2026
 
+## Task 3 — Join by code only
+
+Migration 0020 accepts a join code only. Team IDs are for display and lookup. Admin approval is still required for requests, and email invites are unchanged. This supersedes the team-ID join option in PRD.md R-TEAM-03. Only one request can be pending per user across all teams.
+
+Attempt limiting is NOT implemented. Each join code has eight hexadecimal characters (32 bits). The pending-request limit does not restrict failed guesses. A follow-up task should limit failed attempts and test repeated guesses without revealing which teams exist.
+
 ## Task 2 update after the handoff
 
 Migration 0019 locks calendar creator_id for everyone, including admins and service_role. Active admins can still edit and delete shared events. Departed users cannot delete their own personal events from their former team. The regression script is scripts/test-rls-calendar-owner.mjs.
