@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createClient } from "@supabase/supabase-js";
+import { withStorageUser } from "./storage-test-user.mjs";
 import { connectDb } from "./db-common.mjs";
 import { USERS, asUser, expectThrows, seedTestUsers } from "./rls-harness.mjs";
 
@@ -117,34 +117,11 @@ try {
   await client.end();
 }
 
-// 7. Live Storage HTTP API checks: oversize (>2MB), wrong MIME, and cross-folder upload rejected
-const url = process.env.VITE_SUPABASE_URL;
-const anon = process.env.VITE_SUPABASE_ANON_KEY;
-{
-  const adminDb = await connectDb();
-  const supabase = createClient(url, anon, { auth: { persistSession: false } });
-  const email = `m8-avatar-${Date.now()}@roost-test.local`;
-  const password = "TestPassword123!";
-  let userId = null;
-
+// 7. Local Storage HTTP API checks: oversize (>2MB), wrong MIME, and cross-folder upload rejected
+await withStorageUser(async ({ supabase, userId }) => {
+  const okPng = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const ownPath = `${userId}/avatar.png`;
   try {
-    const { data: signUpData, error: signUpErr } = await supabase.auth.signUp({ email, password });
-    assert.ifError(signUpErr);
-    userId = signUpData.user?.id;
-    assert.ok(userId, "temp user created");
-
-    if (!signUpData.session) {
-      await adminDb.query(
-        "update auth.users set email_confirmed_at = now() where id = $1",
-        [userId]
-      );
-      const { error: signInErr } = await supabase.auth.signInWithPassword({ email, password });
-      assert.ifError(signInErr);
-    }
-
-    const okPng = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-    const ownPath = `${userId}/avatar.png`;
-
     const { error: okErr } = await supabase.storage
       .from("avatars")
       .upload(ownPath, okPng, { contentType: "image/png", upsert: true });
@@ -165,15 +142,10 @@ const anon = process.env.VITE_SUPABASE_ANON_KEY;
       .from("avatars")
       .upload(`${userId}/bad.txt`, new TextEncoder().encode("hi"), { contentType: "text/plain" });
     assert.ok(mimeErr, "Storage API must reject disallowed MIME type");
-
-    await supabase.storage.from("avatars").remove([ownPath]);
   } finally {
-    if (userId) {
-      await adminDb.query("delete from storage.objects where bucket_id = 'avatars' and owner = $1", [userId]).catch(() => {});
-      await adminDb.query("delete from auth.users where id = $1", [userId]).catch(() => {});
-    }
-    await adminDb.end();
+    const { error } = await supabase.storage.from("avatars").remove([ownPath]);
+    assert.ifError(error);
   }
-}
+});
 
 console.log("All M8 avatars bucket, RLS & Storage API checks passed (cleaned up).");

@@ -1,3 +1,4 @@
+import { withStorageUser } from "./storage-test-user.mjs";
 import assert from "node:assert/strict";
 import { connectDb } from "./db-common.mjs";
 import { USERS, asUser, expectThrows, seedTestUsers } from "./rls-harness.mjs";
@@ -476,13 +477,14 @@ try {
   });
 
   // --- Item 22: roost-vault safe uuid parse (no 22P02) ---
+  const invalidPaths = [
+    "not-a-uuid/alice/file.png",
+    "------------------------------------/alice/file.png",
+    "root.png",
+  ];
   await check("22a roost-vault non-UUID folder denies instead of throwing 22P02", async () => {
     await asUser(client, USERS.alice, async () => {
-      for (const badPath of [
-        "not-a-uuid/alice/file.png",
-        "------------------------------------/alice/file.png",
-        "root.png",
-      ]) {
+      for (const badPath of invalidPaths) {
         const sel = await client.query(
           "select id from storage.objects where bucket_id = 'roost-vault' and name = $1",
           [badPath]
@@ -498,12 +500,39 @@ try {
           `INSERT must deny with 42501 for ${badPath}`,
           { code: "42501" }
         );
-        const del = await client.query(
-          "delete from storage.objects where bucket_id = 'roost-vault' and name = $1 returning id",
-          [badPath]
-        );
-        assert.equal(del.rowCount, 0, `DELETE must return 0 for ${badPath}`);
       }
+    });
+    await withStorageUser(async ({ supabase, userId, url, anon, token }) => {
+      const vault = supabase.storage.from("roost-vault");
+      for (const path of invalidPaths) {
+        const { data, error } = await vault.remove([path]);
+        assert.ifError(error);
+        assert.deepEqual(data, [], `Storage DELETE must return 0 for ${path}`);
+      }
+
+      // Use the real owner folder so only the team segment is malformed.
+      const path = `not-a-uuid/${userId}/file.png`;
+      const upload = await fetch(`${url}/storage/v1/object/roost-vault/${path}`, {
+        method: "POST",
+        headers: { apikey: anon, Authorization: `Bearer ${token}`, "Content-Type": "image/png" },
+        body: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      });
+      if (upload.ok) {
+        const { error } = await vault.remove([path]);
+        assert.ifError(error);
+      }
+      const result = await upload.json();
+      console.log(`Vault JWT upload: HTTP ${upload.status}, Storage status ${result.statusCode}`);
+      // Storage v1 wraps a 403 RLS denial in HTTP 400 by default.
+      assert.ok([400, 403].includes(upload.status), "Expected a client-side denial");
+      assert.equal(String(result.statusCode), "403");
+      assert.match(result.message, /row.level security/i);
+      assert.doesNotMatch(JSON.stringify(result), /22P02|invalid input syntax/i);
+      const stored = await client.query(
+        "select id from storage.objects where bucket_id = 'roost-vault' and name = $1",
+        [path]
+      );
+      assert.equal(stored.rowCount, 0, "Denied upload must not create an object");
     });
   });
 
