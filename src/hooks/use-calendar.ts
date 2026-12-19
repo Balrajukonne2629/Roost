@@ -16,7 +16,7 @@ export function useCalendar(
   }, [window]);
 
   const query = useQuery({
-    queryKey: ["calendar-events", teamId, startIso, endIso],
+    queryKey: ["calendar-events", teamId, userId, startIso, endIso],
     enabled,
     queryFn: async () => {
       const { data, error } = await getSupabase()

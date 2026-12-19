@@ -15,6 +15,7 @@ import {
   recordOldPasswordFailure,
 } from "@/lib/password-flow";
 import { useTheme } from "@/lib/theme";
+import { openSafeExternalUrl, parseSafeHttpUrl } from "@/lib/safe-url";
 import { APP_VERSION, isNewerVersion, type ReleaseInfo } from "@/lib/updates";
 
 export const Route = createFileRoute("/settings")({
@@ -49,7 +50,11 @@ function SettingsPage() {
       const res = await fetch(repoUrl);
       if (!res.ok) throw new Error(`Update check failed (${res.status})`);
       const data = (await res.json()) as ReleaseInfo;
-      setLatest(data);
+      const safeUrl = data.url ? parseSafeHttpUrl(data.url) : "";
+      if (data.url && !safeUrl) {
+        toast.error("Update manifest returned an unsafe download URL");
+      }
+      setLatest({ ...data, url: safeUrl ?? "" });
       toast.success(
         isNewerVersion(data.version, APP_VERSION)
           ? `Update available: v${data.version}`
@@ -90,7 +95,13 @@ function SettingsPage() {
             {checking ? "Checking…" : "Check for updates"}
           </Button>
           {hasUpdate && latest?.url && (
-            <Button onClick={() => window.open(latest.url, "_blank", "noopener,noreferrer")}>
+            <Button
+              onClick={() => {
+                if (!openSafeExternalUrl(latest.url)) {
+                  toast.error("Blocked unsafe update URL");
+                }
+              }}
+            >
               Download update
             </Button>
           )}

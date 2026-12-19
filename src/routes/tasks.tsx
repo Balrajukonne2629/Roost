@@ -22,7 +22,7 @@ export const Route = createFileRoute("/tasks")({
 function TasksPage() {
   const { user } = useAuth();
   const { team, members, isAdmin } = useTeam(user?.id, user?.email);
-  const { getMember } = useTeamProfiles(team?.id);
+  const { getMember } = useTeamProfiles(team?.id, user?.id);
   const {
     tasks,
     completedTasks,

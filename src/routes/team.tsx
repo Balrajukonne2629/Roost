@@ -35,7 +35,7 @@ function TeamPage() {
     leaveTeam,
     softDeleteTeam,
   } = useTeam(user?.id, user?.email);
-  const { getMember } = useTeamProfiles(team?.id);
+  const { getMember } = useTeamProfiles(team?.id, user?.id);
   const { rows: liveRows, nowMs: liveNowMs, isLoading: liveLoading, error: liveError } =
     useLiveStatus(team?.id);
 

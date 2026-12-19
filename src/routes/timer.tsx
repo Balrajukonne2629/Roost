@@ -33,7 +33,7 @@ function formatDuration(sec: number): string {
 function TimerPage() {
   const { user, loading: authLoading } = useAuth();
   const { team, isLoading: teamLoading } = useTeam(user?.id, user?.email);
-  const { getMember } = useTeamProfiles(team?.id);
+  const { getMember } = useTeamProfiles(team?.id, user?.id);
   const { activities, createOrFindActivity } = useActivities(team?.id, user?.id);
   const { state, startTimer, breakTimer, resumeTimer, stopTimer, isStopping } =
     useTimer(user?.id, team?.id);

@@ -1,5 +1,6 @@
 import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { flattenPages, getNextCursor } from "@/lib/pagination";
+import { openSafeExternalUrl, parseSafeHttpUrl } from "@/lib/safe-url";
 import { getSupabase, isSupabaseConfigured } from "@/lib/supabase";
 
 const VAULT_PAGE_SIZE = 30;
@@ -37,6 +38,14 @@ export function useVault(teamId: string | undefined, userId: string | undefined)
     }) => {
       if (!teamId || !userId) throw new Error("Team and user required");
       let storagePath: string | null = null;
+      let safeUrl: string | null = null;
+
+      if (input.kind === "link" || input.url?.trim()) {
+        safeUrl = parseSafeHttpUrl(input.url ?? "");
+        if (!safeUrl) {
+          throw new Error("URL must start with http:// or https://");
+        }
+      }
 
       if (input.kind === "file" && input.file) {
         storagePath = `${teamId}/${userId}/${Date.now()}-${input.file.name}`;
@@ -53,7 +62,7 @@ export function useVault(teamId: string | undefined, userId: string | undefined)
           uploader_id: userId,
           kind: input.kind,
           title: input.title.trim(),
-          url: input.url?.trim() || null,
+          url: safeUrl,
           storage_path: storagePath,
           folder: input.folder?.trim() || "General",
         })
@@ -67,7 +76,9 @@ export function useVault(teamId: string | undefined, userId: string | undefined)
 
   async function openItem(item: { url: string | null; storage_path: string | null }) {
     if (item.url) {
-      window.open(item.url, "_blank", "noopener,noreferrer");
+      if (!openSafeExternalUrl(item.url)) {
+        throw new Error("Blocked unsafe URL (only http:// and https:// are allowed)");
+      }
       return;
     }
     if (item.storage_path) {
@@ -75,7 +86,9 @@ export function useVault(teamId: string | undefined, userId: string | undefined)
         .storage.from("roost-vault")
         .createSignedUrl(item.storage_path, 300);
       if (error) throw error;
-      window.open(data.signedUrl, "_blank", "noopener,noreferrer");
+      if (!openSafeExternalUrl(data.signedUrl)) {
+        throw new Error("Blocked unsafe signed URL");
+      }
     }
   }
 

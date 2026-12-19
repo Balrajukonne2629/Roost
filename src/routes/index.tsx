@@ -19,7 +19,7 @@ export const Route = createFileRoute("/")({
 function DashboardPage() {
   const { user, loading: authLoading } = useAuth();
   const { team } = useTeam(user?.id, user?.email);
-  const { getMember } = useTeamProfiles(team?.id);
+  const { getMember } = useTeamProfiles(team?.id, user?.id);
   const { profile } = useProfile(user?.id);
   const { sessions, isLoading: sessLoading, error: sessError } = useSessions(user?.id, team?.id);
   const { rows: liveRows, nowMs: liveNowMs, isLoading: liveLoading, error: liveError } =

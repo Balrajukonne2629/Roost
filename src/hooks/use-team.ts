@@ -1,9 +1,68 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { clearSignedUrlCache } from "@/hooks/use-team-profiles";
 import { getSupabase, isSupabaseConfigured } from "@/lib/supabase";
+
+export const TEAM_SCOPED_QUERY_ROOTS = [
+  "team",
+  "team-members",
+  "team-profiles",
+  "team-join-requests",
+  "activities",
+  "calendar-events",
+  "chat-messages",
+  "announcements",
+  "team-goal",
+  "live-status",
+  "tasks",
+  "tasks-completed",
+  "projects",
+  "task-assignees",
+  "task-comments",
+  "team-analytics",
+  "team-feed",
+  "session-events",
+  "vault-items",
+] as const;
+
+export function shouldFetchMyInvites(args: {
+  enabled: boolean;
+  membershipSuccess: boolean;
+  teamId: string | undefined;
+  userEmail: string | undefined;
+}): boolean {
+  return args.enabled && args.membershipSuccess && !args.teamId && Boolean(args.userEmail?.trim());
+}
+
+export async function resetTeamCaches(
+  qc: QueryClient,
+  opts: {
+    mode: "invalidate" | "remove";
+    userId: string | undefined;
+    userEmail: string | undefined;
+    clearSignedUrls?: () => void;
+  }
+) {
+  if (opts.mode === "remove") {
+    for (const root of TEAM_SCOPED_QUERY_ROOTS) {
+      qc.removeQueries({ queryKey: [root] });
+    }
+  } else {
+    await Promise.all(
+      TEAM_SCOPED_QUERY_ROOTS.map((root) => qc.invalidateQueries({ queryKey: [root] }))
+    );
+  }
+  opts.clearSignedUrls?.();
+  await Promise.all([
+    qc.invalidateQueries({ queryKey: ["membership", opts.userId] }),
+    qc.invalidateQueries({ queryKey: ["my-join-request", opts.userId] }),
+    qc.invalidateQueries({ queryKey: ["my-invites", opts.userId, opts.userEmail] }),
+  ]);
+}
 
 export function useTeam(userId: string | undefined, userEmail: string | undefined) {
   const qc = useQueryClient();
   const enabled = isSupabaseConfigured() && Boolean(userId);
+  const normalizedEmail = userEmail?.trim().toLowerCase();
 
   const membershipQuery = useQuery({
     queryKey: ["membership", userId],
@@ -22,7 +81,7 @@ export function useTeam(userId: string | undefined, userEmail: string | undefine
   const teamId = membershipQuery.data?.team_id;
 
   const teamQuery = useQuery({
-    queryKey: ["team", teamId],
+    queryKey: ["team", teamId, userId],
     enabled: enabled && Boolean(teamId),
     queryFn: async () => {
       const { data, error } = await getSupabase()
@@ -36,7 +95,7 @@ export function useTeam(userId: string | undefined, userEmail: string | undefine
   });
 
   const membersQuery = useQuery({
-    queryKey: ["team-members", teamId],
+    queryKey: ["team-members", teamId, userId],
     enabled: enabled && Boolean(teamId),
     queryFn: async () => {
       const { data, error } = await getSupabase()
@@ -65,23 +124,30 @@ export function useTeam(userId: string | undefined, userEmail: string | undefine
   });
 
   const myInvitesQuery = useQuery({
-    queryKey: ["my-invites", userEmail],
-    enabled: enabled && !teamId && Boolean(userEmail),
+    queryKey: ["my-invites", userId, normalizedEmail],
+    enabled: shouldFetchMyInvites({
+      enabled,
+      membershipSuccess: membershipQuery.isSuccess,
+      teamId,
+      userEmail: normalizedEmail,
+    }),
     queryFn: async () => {
+      const pattern = normalizedEmail!.replace(/[\\%_]/g, "\\$&");
       const { data, error } = await getSupabase()
         .from("invites")
         .select("*")
         .eq("status", "pending")
+        .ilike("email", pattern)
         .order("created_at", { ascending: false });
       if (error) throw error;
-      return data ?? [];
+      return (data ?? []).filter((inv) => inv.email.toLowerCase() === normalizedEmail);
     },
   });
 
   const isAdmin = membershipQuery.data?.role === "admin";
 
   const teamRequestsQuery = useQuery({
-    queryKey: ["team-join-requests", teamId],
+    queryKey: ["team-join-requests", teamId, userId],
     enabled: enabled && Boolean(teamId) && isAdmin,
     queryFn: async () => {
       const { data, error } = await getSupabase().rpc("get_pending_join_requests", {
@@ -92,15 +158,21 @@ export function useTeam(userId: string | undefined, userEmail: string | undefine
     },
   });
 
-  const invalidateAll = async () => {
-    await qc.invalidateQueries({ queryKey: ["membership", userId] });
-    await qc.invalidateQueries({ queryKey: ["team"] });
-    await qc.invalidateQueries({ queryKey: ["team-members"] });
-    await qc.invalidateQueries({ queryKey: ["team-profiles"] });
-    await qc.invalidateQueries({ queryKey: ["my-join-request", userId] });
-    await qc.invalidateQueries({ queryKey: ["my-invites", userEmail] });
-    await qc.invalidateQueries({ queryKey: ["team-join-requests"] });
-  };
+  const invalidateAll = () =>
+    resetTeamCaches(qc, {
+      mode: "invalidate",
+      userId,
+      userEmail: normalizedEmail,
+      clearSignedUrls: clearSignedUrlCache,
+    });
+
+  const clearTeamAndInvalidate = () =>
+    resetTeamCaches(qc, {
+      mode: "remove",
+      userId,
+      userEmail: normalizedEmail,
+      clearSignedUrls: clearSignedUrlCache,
+    });
 
   const createTeam = useMutation({
     mutationFn: async ({ name, slug }: { name: string; slug: string }) => {
@@ -243,7 +315,7 @@ export function useTeam(userId: string | undefined, userEmail: string | undefine
       const { error } = await getSupabase().rpc("leave_team");
       if (error) throw error;
     },
-    onSuccess: invalidateAll,
+    onSuccess: clearTeamAndInvalidate,
   });
 
   const softDeleteTeam = useMutation({
@@ -255,7 +327,7 @@ export function useTeam(userId: string | undefined, userEmail: string | undefine
       });
       if (error) throw error;
     },
-    onSuccess: invalidateAll,
+    onSuccess: clearTeamAndInvalidate,
   });
 
   return {

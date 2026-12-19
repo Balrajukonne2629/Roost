@@ -1,28 +1,69 @@
-import type { Session, User } from "@supabase/supabase-js";
+import type { AuthChangeEvent, Session, User } from "@supabase/supabase-js";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { clearSignedUrlCache } from "@/hooks/use-team-profiles";
 import { validatePassword } from "@/lib/password-flow";
 import { getSupabase, isSupabaseConfigured, setAuthPersistenceMode } from "@/lib/supabase";
 
+let lastAuthUserId: string | null = null;
+
+export function handleAuthSessionChange(
+  event: AuthChangeEvent,
+  prevUserId: string | null,
+  nextUserId: string | null,
+  queryClient: QueryClient,
+  clearSignedUrls: () => void = clearSignedUrlCache
+): string | null {
+  if (event === "SIGNED_OUT" || (prevUserId !== null && prevUserId !== nextUserId)) {
+    queryClient.clear();
+    clearSignedUrls();
+  }
+  return nextUserId;
+}
+
 export function useAuth() {
   const configured = isSupabaseConfigured();
+  const queryClient = useQueryClient();
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(configured);
 
   useEffect(() => {
     if (!configured) return;
+    let active = true;
     const supabase = getSupabase();
-    void supabase.auth.getSession().then(({ data }) => {
-      setSession(data.session);
-      setLoading(false);
-    });
+    void supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        if (!active) return;
+        const nextUserId = data.session?.user?.id ?? null;
+        lastAuthUserId = handleAuthSessionChange(
+          "INITIAL_SESSION",
+          lastAuthUserId,
+          nextUserId,
+          queryClient
+        );
+        setSession(data.session);
+        setLoading(false);
+      })
+      .catch((err) => {
+        if (!active) return;
+        console.error("getSession failed:", err);
+        setSession(null);
+        setLoading(false);
+      });
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, next) => {
+    } = supabase.auth.onAuthStateChange((event, next) => {
+      const nextUserId = next?.user?.id ?? null;
+      lastAuthUserId = handleAuthSessionChange(event, lastAuthUserId, nextUserId, queryClient);
       setSession(next);
       setLoading(false);
     });
-    return () => subscription.unsubscribe();
-  }, [configured]);
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, [configured, queryClient]);
 
   async function signIn(email: string, password: string, rememberMe: boolean) {
     setAuthPersistenceMode(rememberMe);
@@ -95,6 +136,7 @@ export function useAuth() {
   async function signOut() {
     const { error } = await getSupabase().auth.signOut();
     if (error) throw error;
+    lastAuthUserId = handleAuthSessionChange("SIGNED_OUT", lastAuthUserId, null, queryClient);
   }
 
   async function changePassword(oldPassword: string, newPassword: string) {

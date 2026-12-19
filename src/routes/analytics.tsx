@@ -20,7 +20,7 @@ const fmtHours = (sec: number) => `${(sec / 3600).toFixed(1)}h`;
 function AnalyticsPage() {
   const { user } = useAuth();
   const { team } = useTeam(user?.id, user?.email);
-  const { getMember } = useTeamProfiles(team?.id);
+  const { getMember } = useTeamProfiles(team?.id, user?.id);
   const { profile } = useProfile(user?.id);
   const { sessions } = useSessions(user?.id, team?.id);
   const timeZone = profile?.timezone || "UTC";

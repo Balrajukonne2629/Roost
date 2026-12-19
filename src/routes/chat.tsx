@@ -13,6 +13,7 @@ import { useTeamSearch } from "@/hooks/use-search";
 import { useTeam } from "@/hooks/use-team";
 import { useTeamProfiles } from "@/hooks/use-team-profiles";
 import { useVault } from "@/hooks/use-vault";
+import { parseSafeHttpUrl } from "@/lib/safe-url";
 
 export const Route = createFileRoute("/chat")({
   component: ChatAndCollabPage,
@@ -21,7 +22,7 @@ export const Route = createFileRoute("/chat")({
 function ChatAndCollabPage() {
   const { user } = useAuth();
   const { team, isAdmin } = useTeam(user?.id, user?.email);
-  const { getMember } = useTeamProfiles(team?.id);
+  const { getMember } = useTeamProfiles(team?.id, user?.id);
   const {
     messages,
     hasOlderMessages,
@@ -180,7 +181,12 @@ function ChatAndCollabPage() {
             className="flex flex-wrap gap-2 rounded-xl border border-border bg-card p-4"
             onSubmit={(e) => {
               e.preventDefault();
-              void createItem({ kind: "link", title: vTitle, url: vUrl })
+              const safeUrl = parseSafeHttpUrl(vUrl);
+              if (!safeUrl) {
+                toast.error("URL must start with http:// or https://");
+                return;
+              }
+              void createItem({ kind: "link", title: vTitle, url: safeUrl })
                 .then(() => {
                   toast.success("Saved to vault");
                   setVTitle("");
