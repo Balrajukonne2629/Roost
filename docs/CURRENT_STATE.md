@@ -1,5 +1,13 @@
 # Roost takeover · 19 December 2026
 
+## Task 1 update after the handoff
+
+Notification creation is backend-only after 0018; no creator exists yet. Follow-up: SECURITY DEFINER triggers for task assignment, join requests, announcements.
+
+The audit below describes the 0017 baseline. Migration 0018 limits authenticated clients to reading their own active-team or teamless notifications and updating only read_at. It removes client creation and deletion. The regression script is scripts/test-rls-notifications.mjs.
+
+## Historical audit through 0017
+
 **Isolation is incomplete.** Team B could write a self-addressed notification tagged to team A. An admin could replace another creator on a shared calendar event. See [the regression checks](OLD_BUG_CHECK.md). No fixes, commits, branch switches or live operations.
 
 ## Inherited state
