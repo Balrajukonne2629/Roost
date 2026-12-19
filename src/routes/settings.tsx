@@ -29,6 +29,7 @@ function SettingsPage() {
 
   const [oldPassword, setOldPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [pwFailures, setPwFailures] = useState(0);
   const [lockedUntilMs, setLockedUntilMs] = useState<number | null>(null);
   const [latest, setLatest] = useState<ReleaseInfo | null>(null);
@@ -134,11 +135,16 @@ function SettingsPage() {
                 toast.error(`Too many attempts. Wait ${waitSec}s.`);
                 return;
               }
+              if (newPassword !== confirmPassword) {
+                toast.error("New passwords do not match");
+                return;
+              }
               void changePassword(oldPassword, newPassword)
                 .then(() => {
                   toast.success("Password updated");
                   setOldPassword("");
                   setNewPassword("");
+                  setConfirmPassword("");
                   setPwFailures(0);
                   setLockedUntilMs(null);
                 })
@@ -153,7 +159,7 @@ function SettingsPage() {
             }}
           >
             <Label htmlFor="old-pw">Change password</Label>
-            <div className="grid gap-2 sm:grid-cols-2">
+            <div className="grid gap-2 sm:grid-cols-3">
               <Input
                 id="old-pw"
                 type="password"
@@ -170,6 +176,15 @@ function SettingsPage() {
                 placeholder={`New password (min ${MIN_PASSWORD_LENGTH} chars)`}
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
+              />
+              <Input
+                id="confirm-new-pw"
+                type="password"
+                minLength={MIN_PASSWORD_LENGTH}
+                required
+                placeholder="Confirm new password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
               />
             </div>
             <Button type="submit">Update</Button>

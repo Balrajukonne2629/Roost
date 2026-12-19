@@ -3,10 +3,11 @@ Roost — Team invitation
 {{INVITER_NAME}} invited you to join {{TEAM_NAME}} on Roost.
 
 How to join:
-1. Open the Roost app ({{APP_URL}}).
+1. {{OPEN_APP_STEP}}
 2. Sign in with this email address.
 3. Open Team and accept your pending invite.
 
-This invitation expires in 14 days. If you didn't expect this, ignore this email.
+This invitation expires in 14 days. If you weren't expecting this, you can safely ignore this email.
 
-— Roost
+— Roost (Academic Focus & Team Workspace)
+Sent on behalf of {{INVITER_NAME}} for team {{TEAM_NAME}}.

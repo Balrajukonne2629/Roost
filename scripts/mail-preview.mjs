@@ -5,6 +5,9 @@ import { fileURLToPath } from "node:url";
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const tplDir = join(root, "supabase", "templates");
 const outDir = join(root, ".mail-preview");
+const sampleEmail = "alex.rivera@university.edu";
+const defaultLogoHtml =
+  '<div style="width:32px;height:32px;border-radius:8px;background-color:#18181b;color:#ffffff;font-size:18px;font-weight:700;line-height:32px;text-align:center;">R</div>';
 
 function escapeHtml(value) {
   return value.replace(/[&<>"']/g, (ch) => ({
@@ -23,26 +26,27 @@ for (const [name, token] of [
   ["reset-otp", "739204"],
 ]) {
   for (const ext of ["html", "txt"]) {
-    const raw = readFileSync(join(tplDir, `${name}.${ext}`), "utf8");
-    writeFileSync(join(outDir, `${name}.${ext}`), raw.replaceAll("{{ .Token }}", token), "utf8");
+    const rendered = readFileSync(join(tplDir, `${name}.${ext}`), "utf8")
+      .replaceAll("{{ .Token }}", token)
+      .replaceAll("{{ .Email }}", sampleEmail);
+    writeFileSync(join(outDir, `${name}.${ext}`), rendered, "utf8");
   }
 }
 
 const teamName = "CS 101 — Study Group";
 const inviterName = "Alex Rivera";
-const logoUrl = "https://YOUR_APP_ORIGIN/roost-logo-2x.png";
-const appUrl = "https://YOUR_APP_ORIGIN";
+const openAppStep = "Open the Roost app on your desktop or phone.";
 
 const inviteHtml = readFileSync(join(tplDir, "team-invite.html"), "utf8")
   .replaceAll("{{TEAM_NAME}}", escapeHtml(teamName))
   .replaceAll("{{INVITER_NAME}}", escapeHtml(inviterName))
-  .replaceAll("{{LOGO_URL}}", escapeHtml(logoUrl))
-  .replaceAll("{{APP_URL}}", escapeHtml(appUrl));
+  .replaceAll("{{LOGO_HTML}}", defaultLogoHtml)
+  .replaceAll("{{OPEN_APP_STEP}}", escapeHtml(openAppStep));
 
 const inviteTxt = readFileSync(join(tplDir, "team-invite.txt"), "utf8")
   .replaceAll("{{TEAM_NAME}}", teamName)
   .replaceAll("{{INVITER_NAME}}", inviterName)
-  .replaceAll("{{APP_URL}}", appUrl);
+  .replaceAll("{{OPEN_APP_STEP}}", openAppStep);
 
 writeFileSync(join(outDir, "team-invite.html"), inviteHtml, "utf8");
 writeFileSync(join(outDir, "team-invite.txt"), inviteTxt, "utf8");
