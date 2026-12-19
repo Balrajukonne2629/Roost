@@ -235,6 +235,41 @@ Tracks every phase completed in `Updated_Project`: files changed, live DB migrat
 - **Verification:** `npm run db:apply`, `npm run db:verify` (16 migrations), `npm run typecheck`, `npm run lint`, `npm test` (18 files, 59 tests), `npm run build`, `npm run test:rls` (M1–M8), live 2-team browser check (realtime update, re-sort, client-side tick, live removal, Team B isolation across UI & network payloads, 0 overflow at 360/768/1280px).
 - **Skills used:** `ponytail`, `frontend-ui-engineering`, `debugging-and-error-recovery`, `security-and-hardening`.
 
+---
+
+## Batch 1 Security Hardening (`0017_security_hardening.sql` — Local DB Only, NOT Applied to Live)
+- **What changed:**
+  - Added [0017_security_hardening.sql](../supabase/migrations/0017_security_hardening.sql) (migrations `0001`–`0016` untouched) covering deep-audit items `#1`, `#2`, `#3`, `#19`, `#20`, `#21`, `#22`:
+    - `#1`: Explicit `WITH CHECK (... AND is_team_member(team_id))` on `announcements`, `calendar_events`, `study_sessions`, `vault_items`, `projects`, `tasks` UPDATE policies; shared `prevent_team_id_change()` trigger; `enforce_task_immutable_fields()` trigger (rejects `team_id` change, `scope` `team -> personal`, and non-owner `creator_id` change).
+    - `#2`: `prevent_profile_email_edit()` trigger blocking direct `profiles.email` edits for `authenticated`/`anon`, `on_auth_user_email_updated` sync trigger on `auth.users`, and `accept_invite` switched to case-insensitive `auth.jwt() ->> 'email'`.
+    - `#3`: `soft_delete_team` locks team row `FOR UPDATE` and deletes `team_members` rows; one-time cleanup removes `team_members` rows for already soft-deleted teams.
+    - `#19`: Split `task_comments_team` into 4 policies (author edit; author or team-task admin delete) and `task_assignees_team` into 4 policies (team members select; task creator, team admin, or existing assignee manages assignees).
+    - `#20`: `accept_invite` checks `teams.deleted_at IS NULL` (`for share`).
+    - `#21`: `set_member_role`, `remove_team_member`, and `leave_team` lock the team row `FOR UPDATE` and verify admin/membership under lock.
+    - `#22`: Added `public.safe_uuid(text)` (canonical UUID regex + `CASE WHEN`) and updated `roost-vault` `storage.objects` policies to deny instead of throwing `22P02` (and require `is_team_member` on delete).
+  - Upgraded [rls-harness.mjs](../scripts/rls-harness.mjs) (`asUser` sets JWT `email` claim; `expectThrows` asserts `code`/`message`), deduplicated [test-rls-m1.mjs](../scripts/test-rls-m1.mjs) to reuse `rls-harness.mjs`, added [test-rls-security-0017.mjs](../scripts/test-rls-security-0017.mjs) (including 2-connection concurrency tests), and wired it into `npm run test:rls` in [package.json](../package.json).
+  - Updated [SECURITY_AUDIT.md](SECURITY_AUDIT.md).
+- **Verification (local disposable Postgres 16 container ONLY — NOT live Supabase):**
+  - Pre-fix `test-rls-security-0017.mjs`: 19 failed (reproduced `#1c`, `#1a2`, `#1h`, `#1i`, `#1j`, `#1k`, `#2a`, `#2b`, `#2d`, `#3a`, `#19a2`, `#19d`, `#20a`, `#21a`, `#21b`, `#21c`, `#22a`).
+  - `npm run db:apply` (local): `Applied 0017_security_hardening.sql`.
+  - `npm run db:verify` (local): `Verified 17 migration(s) match live database.`
+  - `test-rls-security-0017.mjs` (local): 28/28 passed (exit 0).
+  - `test-rls-m1`, `m2`, `m4`, `m5`, `m6`, `m7-mail` (local): passed. `test-rls-m8` sections 1–6 (local DB): passed; section 7 requires live Supabase HTTP Storage API (not run against local container; PowerShell `$env:VITE_SUPABASE_URL = ''` deleted the var so `process.loadEnvFile` hit live Auth signup before failing on `Email not confirmed`).
+- **Skills used:** `gravitas`, `ponytail`, `test-driven-development`, `security-and-hardening`.
+
+---
+
+## Client Batch 2: Privacy & Safety Fixes (No migration)
+- **What changed:**
+  - `#0` Safety guard: added `assertLocalUrl()` (with module-load guard) in [rls-harness.mjs](../scripts/rls-harness.mjs) refusing missing or non-local `SUPABASE_DB_URL` unless `ALLOW_REMOTE=1`, and updated [test-rls-m8.mjs](../scripts/test-rls-m8.mjs) to drop silent `process.loadEnvFile(".env")` and guard `VITE_SUPABASE_URL`.
+  - `#4` + `#29` Auth cache clear & `getSession()` hardening: added `handleAuthSessionChange()` in [use-auth.ts](../src/hooks/use-auth.ts) clearing `queryClient` and `clearSignedUrlCache()` on `SIGNED_OUT` and user-ID switch (plus inside `signOut()`), added `.catch()` + unmount guard to `getSession()`, and added `userId` to per-user/team `queryKey`s in [use-tasks.ts](../src/hooks/use-tasks.ts), [use-calendar.ts](../src/hooks/use-calendar.ts), [use-team.ts](../src/hooks/use-team.ts), and [use-team-profiles.ts](../src/hooks/use-team-profiles.ts) (6 route callers updated).
+  - `#6` `myInvitesQuery` gating: added `shouldFetchMyInvites()` in [use-team.ts](../src/hooks/use-team.ts) requiring `membershipQuery.isSuccess && !teamId && email`, added escaped lowercase `.ilike("email", ...)` + exact lowercase client filter, and included `userId` in `queryKey`.
+  - `#7` Widget pending stop ownership: added `user_id`/`team_id` to `WidgetPendingStop` and `pendingStopMatchesOwner()` in [widget-bridge.ts](../src/lib/widget-bridge.ts); [use-timer.ts](../src/hooks/use-timer.ts) passes `{ userId, teamId }` on sync and drain (mismatched stops stay queued and warn); Kotlin [RoostWidgetPlugin.kt](../android/app/src/main/java/com/roost/academic/widget/RoostWidgetPlugin.kt) and [RoostWidgetStore.kt](../android/app/src/main/java/com/roost/academic/widget/RoostWidgetStore.kt) persist `owner_user_id`/`owner_team_id` and stamp queued stops.
+  - `#8` Safe URL helper: added [safe-url.ts](../src/lib/safe-url.ts) (`parseSafeHttpUrl`, `openSafeExternalUrl` allowing only `http:`/`https:`) and wired it into [use-vault.ts](../src/hooks/use-vault.ts) (create + open), [chat.tsx](../src/routes/chat.tsx) (vault link form), and [settings.tsx](../src/routes/settings.tsx) (manifest URL + download button).
+  - `#34` Team cache reset/invalidation: added `TEAM_SCOPED_QUERY_ROOTS` (19 roots) and `resetTeamCaches()` in [use-team.ts](../src/hooks/use-team.ts) (`remove` on `leaveTeam`/`softDeleteTeam`, `invalidate` on join/switch/other mutations, plus `clearSignedUrlCache()`).
+  - Added TDD unit tests in [batch2-safety.test.ts](../src/lib/__tests__/batch2-safety.test.ts) (red before impl, green after).
+- **Skills used:** `gravitas`, `ponytail`, `ponytail-review`, `test-driven-development`, `security-and-hardening`.
+
 
 
 
