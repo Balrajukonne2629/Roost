@@ -117,6 +117,7 @@ export function useTimer(userId: string | undefined, teamId: string | undefined)
 
   useEffect(() => {
     if (!enabled || !userId || !teamId) return;
+    const owner = { userId, teamId };
     void drainWidgetPendingStops(async (item) => {
       const { error } = await getSupabase()
         .from("study_sessions")
@@ -135,7 +136,7 @@ export function useTimer(userId: string | undefined, teamId: string | undefined)
           { onConflict: "id", ignoreDuplicates: true }
         );
       if (error) throw error;
-    }).then((count) => {
+    }, owner).then((count) => {
       if (count > 0) {
         void writeLiveStatus("idle", null, null, new Date().toISOString());
         void qc.invalidateQueries({ queryKey: ["study-sessions", userId] });
@@ -144,9 +145,9 @@ export function useTimer(userId: string | undefined, teamId: string | undefined)
   }, [enabled, qc, teamId, userId, writeLiveStatus]);
 
   useEffect(() => {
-    if (!enabled) return;
-    void syncWidgetState(myState, ["Focus", "DBMS", "OS"], 0);
-  }, [enabled, myState]);
+    if (!enabled || !userId || !teamId) return;
+    void syncWidgetState(myState, ["Focus", "DBMS", "OS"], 0, { userId, teamId });
+  }, [enabled, myState, teamId, userId]);
 
   const appendEvent = async (ev: TimerEvent) => {
     if (!userId || !teamId) throw new Error("Team and user required");

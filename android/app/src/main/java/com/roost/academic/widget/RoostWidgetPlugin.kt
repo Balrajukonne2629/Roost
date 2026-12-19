@@ -19,6 +19,8 @@ class RoostWidgetPlugin : Plugin() {
         val breakCount = call.getInt("breakCount", 0) ?: 0
         val runningSubject = call.getString("runningSubject", "Focus") ?: "Focus"
         val todayFocusSec = call.getLong("todayFocusSec", 0L) ?: 0L
+        val userId = call.getString("userId", "") ?: ""
+        val teamId = call.getString("teamId", "") ?: ""
 
         val subjectsArr = call.getArray("subjects", JSArray()) ?: JSArray()
         val subjects = mutableListOf<String>()
@@ -36,7 +38,9 @@ class RoostWidgetPlugin : Plugin() {
             breakCount,
             runningSubject,
             subjects,
-            todayFocusSec
+            todayFocusSec,
+            userId,
+            teamId
         )
         RoostWidgetUpdater.updateAll(context)
         RoostWidgetScheduler.scheduleNextTickIfActive(context)

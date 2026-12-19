@@ -154,8 +154,11 @@ object RoostWidgetStore {
         val totalBreakSec = (snap.accumulatedBreakMs + activeBreakMs) / 1000L
 
         val queue = readPendingStops(context)
+        val p = prefs(context)
         val item = JSONObject().apply {
             put("id", snap.sessionId)
+            put("user_id", p.getString("owner_user_id", "") ?: "")
+            put("team_id", p.getString("owner_team_id", "") ?: "")
             put("subject", snap.runningSubject)
             put("started_at_ms", snap.startedAtMs)
             put("ended_at_ms", nowMs)
@@ -213,7 +216,9 @@ object RoostWidgetStore {
         breakCount: Int,
         runningSubject: String,
         subjects: List<String>,
-        todayFocusSec: Long
+        todayFocusSec: Long,
+        userId: String = "",
+        teamId: String = ""
     ) {
         ensureTodayReset(context)
         val edit = prefs(context).edit()
@@ -225,6 +230,8 @@ object RoostWidgetStore {
             .putInt("break_count", breakCount)
             .putString("running_subject", normalizeSubject(runningSubject))
             .putLong("today_focus_sec", max(0L, todayFocusSec))
+            .putString("owner_user_id", userId)
+            .putString("owner_team_id", teamId)
         if (subjects.isNotEmpty()) {
             edit.putString("subjects_csv", subjects.take(3).joinToString(",") { normalizeSubject(it) })
         }
