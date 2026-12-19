@@ -10,7 +10,7 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "test": "vitest run",
-    "test:rls": "node scripts/test-rls-m1.mjs && node scripts/test-rls-m2.mjs && node scripts/test-rls-m4.mjs && node scripts/test-rls-m5.mjs && node scripts/test-rls-m6.mjs && node scripts/test-rls-m7-mail.mjs && node scripts/test-rls-m8.mjs && node scripts/test-rls-security-0017.mjs && node scripts/test-rls-notifications.mjs",
+    "test:rls": "node scripts/run-rls.mjs",
     "db:types": "npx supabase gen types typescript --project-id jdfcbineunbxugyaddsc > src/lib/database.types.ts",
     "db:apply": "node scripts/db-apply.mjs",
     "db:verify": "node scripts/db-verify.mjs",

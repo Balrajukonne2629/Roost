@@ -1,12 +1,9 @@
 import assert from "node:assert/strict";
 import { createClient } from "@supabase/supabase-js";
 import { connectDb } from "./db-common.mjs";
-import { USERS, assertLocalUrl, asUser, expectThrows, seedTestUsers } from "./rls-harness.mjs";
+import { USERS, asUser, expectThrows, seedTestUsers } from "./rls-harness.mjs";
 
-assertLocalUrl(process.env.SUPABASE_DB_URL, "SUPABASE_DB_URL");
-if (process.env.VITE_SUPABASE_URL) {
-  assertLocalUrl(process.env.VITE_SUPABASE_URL, "VITE_SUPABASE_URL");
-}
+assert.ok(process.env.VITE_SUPABASE_ANON_KEY, "Local anon key required for Storage tests");
 
 const client = await connectDb();
 try {
@@ -123,8 +120,7 @@ try {
 // 7. Live Storage HTTP API checks: oversize (>2MB), wrong MIME, and cross-folder upload rejected
 const url = process.env.VITE_SUPABASE_URL;
 const anon = process.env.VITE_SUPABASE_ANON_KEY;
-if (url && anon) {
-  assertLocalUrl(url, "VITE_SUPABASE_URL");
+{
   const adminDb = await connectDb();
   const supabase = createClient(url, anon, { auth: { persistSession: false } });
   const email = `m8-avatar-${Date.now()}@roost-test.local`;

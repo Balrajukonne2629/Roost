@@ -1,30 +1,8 @@
 import assert from "node:assert/strict";
 
-const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
+import { localTargets } from "./local-targets.mjs";
 
-export function assertLocalUrl(rawUrl, label = "URL") {
-  if (process.env.ALLOW_REMOTE === "1") return rawUrl;
-  if (!rawUrl || !rawUrl.trim()) {
-    throw new Error(
-      `Refusing to run without explicit ${label} (never reads live .env silently). Set a localhost URL or ALLOW_REMOTE=1.`
-    );
-  }
-  let parsed;
-  try {
-    parsed = new URL(rawUrl);
-  } catch {
-    throw new Error(`Invalid ${label}: ${rawUrl}`);
-  }
-  if (!LOCAL_HOSTS.has(parsed.hostname.toLowerCase())) {
-    throw new Error(
-      `Refusing to run against non-local ${label} host "${parsed.hostname}". Use localhost/127.0.0.1 or set ALLOW_REMOTE=1.`
-    );
-  }
-  return rawUrl;
-}
-
-// Guard on import so no RLS test script silently loads live .env creds.
-assertLocalUrl(process.env.SUPABASE_DB_URL, "SUPABASE_DB_URL");
+localTargets(process.env.SUPABASE_DB_URL, process.env.VITE_SUPABASE_URL);
 
 export const USERS = {
   alice: "11111111-1111-4111-8111-111111111111",

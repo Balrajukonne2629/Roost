@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { connectDb } from "./db-common.mjs";
 import { USERS, asUser, expectThrows, seedTestUsers } from "./rls-harness.mjs";
 
-assert.notEqual(process.env.ALLOW_REMOTE, "1", "Local database required");
 const client = await connectDb();
 const { alice, bob, carol } = USERS;
 const insert = `insert into public.notifications (user_id, team_id, type, title)
