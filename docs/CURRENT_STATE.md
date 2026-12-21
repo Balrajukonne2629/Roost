@@ -1,5 +1,13 @@
 # Roost takeover · 19 December 2026
 
+## Task 4 — Session breaks and ownership
+
+The timer uses one interruption event, `break`. There is no `pause` event. An open break ends the session at exactly two hours. Even if recovery runs later, the effective stop time is the break start plus two hours. The session keeps the focus earned before the break and counts exactly 7,200 seconds for that break.
+
+Migration 0021 binds later events to the user and team on the first `start` at sequence 0. A user who predicts an unused `session_id` could claim it first and block the intended owner's start. We consider pre-claiming low risk because live status does not publish active session UUIDs and the start time would have to be predicted before the first insert. Web IDs derive from the user ID and start time in milliseconds. The team activity feed can expose completed session IDs.
+
+The web timer inserts the stop event and then upserts the `study_sessions` summary in a separate request. If the second request fails, the event history can show a stopped session without a saved summary.
+
 ## Task 3 — Join by code only
 
 Migration 0020 accepts a join code only. Team IDs are for display and lookup. Admin approval is still required for requests, and email invites are unchanged. This supersedes the team-ID join option in PRD.md R-TEAM-03. Only one request can be pending per user across all teams.
