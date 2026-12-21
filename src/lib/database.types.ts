@@ -614,7 +614,7 @@ export interface Database {
         Returns: undefined;
       };
       leave_team: {
-        Args: Record<string, never>;
+        Args: Record<string, never> | { p_team_id: string };
         Returns: undefined;
       };
       soft_delete_team: {
