@@ -340,6 +340,22 @@ try {
       [target.id, user, ...parent]);
     return { key, id: row.id };
   }
+  await check(3, "hard delete retains email logs and clears their team_id", async () => {
+    const log = await seed("email_logs", team);
+    const deleted = await client.query("delete from public.teams where id=$1 returning id", [team.id]);
+    assert.deepEqual(deleted.rows, [{ id: team.id }]);
+    const saved = await client.query("select team_id from public.email_logs where id=$1", [log.id]);
+    assert.deepEqual(saved.rows, [{ team_id: null }]);
+  });
+  await check(3, "authenticated user cannot clear or retag email_logs.team_id", async () => {
+    const log = await seed("email_logs", team);
+    const read = "select team_id from public.email_logs where id=$1";
+    assert.equal((await one(bob, read, [log.id])).team_id, team.id);
+    for (const target of [null, other.id]) {
+      await blocked("update public.email_logs set team_id=$2 where id=$1", [log.id, target]);
+      assert.equal((await one(bob, read, [log.id])).team_id, team.id);
+    }
+  });
   for (const table of Object.keys(fixtures)) {
     await check(3, table + " rejects A to B team_id change", async () => {
       await fillMemberships(2);

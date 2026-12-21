@@ -25,3 +25,7 @@ These decisions govern v2. The table records changes from earlier requirements a
 | AGENTS.md and PRD.md R-TEAM-02/03 | Replace the single-team rule with decision 2. Requests use a join code only. Team IDs remain for display and lookup. |
 | docs/DATABASE_DESIGN.md sections 3–4 and docs/CURRENT_STATE.md | The current single-user uniqueness constraints describe the old limits. Decision 2 replaces both. Pending capacity and request rate limiting are separate checks. |
 | docs/CURRENT_STATE.md and docs/OLD_BUG_CHECK.md | Decisions 5 and 7 resolve note visibility and post-leave access. Missing buckets and the absent team_activities table alone require no schema changes. |
+
+## Backlog
+
+- chore: adopt generated Supabase types (25 narrowed fields)
