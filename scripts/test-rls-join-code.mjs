@@ -6,7 +6,7 @@ const client = await connectDb();
 const { alice, bob, carol, dave } = USERS;
 const request = "select * from public.request_to_join_team($1)";
 const approve = "select * from public.review_join_request($1, true)";
-let failures = 0;
+const failures = [];
 
 async function one(user, sql, params = []) {
   const { rows } = await asUser(client, user, () => client.query(sql, params));
@@ -25,10 +25,9 @@ async function check(label, run) {
   await client.query("savepoint join_case");
   try {
     await run();
-    console.log("PASS", label);
+    console.log("[Phase 3] PASS", label);
   } catch (error) {
-    failures++;
-    console.error("FAIL", label, "-", error.message);
+    failures.push(`FAIL ${label} - ${error.message}`);
   } finally {
     await client.query("rollback to join_case");
     await client.query("release join_case");
@@ -42,6 +41,25 @@ async function pending(user, team, code = team.join_code) {
   assert.equal(row.status, "pending");
   assert.equal((await one(user, "select public.is_team_member($1) as active", [team.id])).active, false);
   return row.id;
+}
+
+// Roll back before asUser resets the role so a failed request reports its own SQLSTATE.
+async function additionalRequest(user, target) {
+  return asUser(client, user, async () => {
+    await client.query("savepoint member_request");
+    try {
+      const { rows: [row] } = await client.query(request, [target.join_code]);
+      assert.equal(row.team_id, target.id);
+      assert.equal(row.user_id, user);
+      assert.equal(row.status, "pending");
+      return row.id;
+    } catch (error) {
+      await client.query("rollback to member_request");
+      throw error;
+    } finally {
+      await client.query("release member_request");
+    }
+  });
 }
 
 try {
@@ -67,8 +85,10 @@ try {
       message: /permission denied for function request_to_join_team/,
     });
   });
-  await check("duplicate pending requests rejected across teams (23505)", async () => {
+  await check("duplicate pending requests rejected for the same team (23505)", async () => {
     const first = await pending(bob, team);
+    // Establish a pending row in each team before checking both duplicates.
+    const second = await additionalRequest(bob, other);
     for (const target of [team, other]) {
       const error = await asUser(client, bob, () =>
         expectThrows(client, () => client.query(request, [target.join_code]), "duplicate", {
@@ -77,6 +97,7 @@ try {
       );
       assert.equal(error.constraint, "join_requests_one_pending_per_user");
     }
+    await one(bob, "update join_requests set status='cancelled' where id=$1 returning id", [second]);
     const current = await one(bob, "select id from public.join_requests where status='pending'");
     assert.equal(current.id, first);
   });
@@ -101,9 +122,12 @@ try {
     const invalid = await denied(bob, request, [wrong.code], "wrong code");
     assert.equal(deleted.message, invalid.message);
   });
-  await check("existing membership blocks a request to another team", async () => {
-    const error = await denied(carol, request, [team.join_code], "already a member");
-    assert.equal(error.message, "Already in a team");
+  await check("existing member may request another team", async () => {
+    await additionalRequest(carol, team);
+  });
+  await check("existing member cannot request their own team", async () => {
+    const error = await denied(carol, request, [other.join_code], "already a member");
+    assert.equal(error.message, "Already a member of this team");
   });
   await check("reset invalidates old code and permits new code", async () => {
     const { code } = await one(alice, "select public.reset_join_code($1) as code", [team.id]);
@@ -135,8 +159,9 @@ try {
     await one(bob, "select public.leave_team()");
     await pending(bob, team);
   });
-  console.log("Join-code failures:", failures);
-  if (failures) process.exitCode = 1;
+  console.log("[Phase 3] Join-code failures:", failures.length);
+  for (const failure of failures) console.log("[Phase 3]", failure);
+  if (failures.length) process.exitCode = 1;
 } finally {
   await client.query("rollback");
   await client.end();

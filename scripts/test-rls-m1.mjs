@@ -124,14 +124,29 @@ try {
     );
   });
 
-  // 4. One team per user & last-admin guard
+  // 4. Second membership and last-admin guard
+  let creationError;
   await asUser(client, USERS.bob, async () => {
-    await expectThrows(
-      client,
-      () => client.query("select public.create_team('Second', 'second-team')"),
-      "create second team while in team"
-    );
+    await client.query("savepoint second_team");
+    try {
+      const { rows: [second] } = await client.query(
+        "select * from public.create_team('Second', 'second-team')"
+      );
+      const { rows } = await client.query(
+        "select team_id, role from public.team_members where user_id=$1 order by role", [USERS.bob]
+      );
+      assert.deepEqual(rows, [
+        { team_id: second.id, role: "admin" },
+        { team_id: teamA.id, role: "member" },
+      ]);
+    } catch (error) {
+      creationError = error;
+    } finally {
+      await client.query("rollback to second_team");
+      await client.query("release second_team");
+    }
   });
+
   await asUser(client, USERS.alice, async () => {
     await expectThrows(client, () => client.query("select public.leave_team()"), "last admin leave");
     await expectThrows(
@@ -171,7 +186,15 @@ try {
     assert.equal(teams.length, 0);
   });
 
-  console.log("All M1 RLS & team isolation checks passed (rolled back cleanly).");
+  if (creationError) {
+    console.log("[Phase 3] FAIL create second team while in team -", creationError.message);
+    process.exitCode = 1;
+  } else {
+    console.log("[Phase 3] PASS All M1 RLS & team isolation checks passed (rolled back cleanly).");
+  }
+} catch (error) {
+  console.log("[Phase 3] FAIL M1 RLS and team isolation -", error.message);
+  process.exitCode = 1;
 } finally {
   await client.query("rollback").catch(() => {});
   await client.end();
