@@ -49,6 +49,8 @@ class RoostWidgetPlugin : Plugin() {
 
     @PluginMethod
     fun drainPendingStops(call: PluginCall) {
+        // Resolve a missed alarm before returning pending stops on foreground.
+        RoostWidgetUpdater.updateAll(context)
         val ret = JSObject()
         ret.put("items", RoostWidgetStore.readPendingStops(context))
         call.resolve(ret)

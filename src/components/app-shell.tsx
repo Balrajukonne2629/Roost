@@ -18,6 +18,9 @@ import {
 import { useEffect, type ReactNode } from "react";
 import { RoostLogo } from "@/components/roost-logo";
 import { Button } from "@/components/ui/button";
+import { useAuth } from "@/hooks/use-auth";
+import { useTeam } from "@/hooks/use-team";
+import { useTimer } from "@/hooks/use-timer";
 import { useTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
@@ -44,6 +47,13 @@ const EXTRA_TITLES: Record<string, string> = {
 
 const MOBILE_NAV = NAV_ITEMS.slice(0, 5);
 
+function BackgroundTimer() {
+  const { user } = useAuth();
+  const { team } = useTeam(user?.id, user?.email);
+  useTimer(user?.id, team?.id);
+  return null;
+}
+
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const { theme, toggle } = useTheme();
@@ -56,6 +66,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="flex min-h-dvh flex-col bg-background text-foreground md:flex-row">
+      {pathname !== "/timer" && <BackgroundTimer />}
       <aside className="hidden w-56 shrink-0 flex-col border-r border-sidebar-border bg-sidebar p-3 text-sidebar-foreground md:flex">
         <div className="flex items-center gap-2 px-3 py-2 text-lg font-semibold tracking-tight">
           <RoostLogo className="size-6 shrink-0" />

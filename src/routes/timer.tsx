@@ -90,6 +90,7 @@ function TimerPage() {
     autoStoppingRef.current = state.sessionId;
     void stopTimer()
       .then((res) => {
+        if (!res) return;
         setSummary(res);
         return notifyUser(
           "Session auto-stopped at 6 hours",
@@ -134,7 +135,7 @@ function TimerPage() {
   async function handleStop() {
     try {
       const res = await stopTimer();
-      setSummary(res);
+      if (res) setSummary(res);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not stop timer");
     }
@@ -170,7 +171,7 @@ function TimerPage() {
               {state.status === "idle" ? "Ready to focus" : state.subject}
             </h1>
             <p className="text-xs text-muted-foreground">
-              State: <Badge variant="secondary">{state.status}</Badge>
+              State: <Badge variant="secondary">{state.status === "break" ? "On break" : state.status}</Badge>
             </p>
           </div>
           <Button variant="outline" size="sm" onClick={() => setManualOpen(true)}>
@@ -226,7 +227,7 @@ function TimerPage() {
                 className="flex-1"
                 onClick={() => void breakTimer().catch((e) => toast.error(e.message))}
               >
-                Take break
+                Take a break
               </Button>
             ) : (
               <Button
@@ -234,7 +235,7 @@ function TimerPage() {
                 className="flex-1"
                 onClick={() => void resumeTimer().catch((e) => toast.error(e.message))}
               >
-                Resume focus
+                Resume
               </Button>
             )}
             <Button

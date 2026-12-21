@@ -7,10 +7,14 @@ def junitVersion = rootProject.ext.junitVersion
 def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
+def timerLimits = new groovy.json.JsonSlurper().parse(rootProject.file('../src/lib/timer-limits.json'))
+
 android {
+    buildFeatures { buildConfig = true }
     namespace = "com.roost.academic"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
+        buildConfigField "long", "BREAK_LIMIT_MS", timerLimits.BREAK_LIMIT_MS.toString() + "L"
         applicationId "com.roost.academic"
         minSdkVersion rootProject.ext.minSdkVersion
         versionCode 1

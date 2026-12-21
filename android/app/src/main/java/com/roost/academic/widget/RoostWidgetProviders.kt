@@ -46,8 +46,12 @@ object RoostWidgetUpdater {
     fun updateAll(context: Context) {
         try {
             val mgr = AppWidgetManager.getInstance(context)
-            val snap = RoostWidgetStore.read(context)
             val nowMs = System.currentTimeMillis()
+            var snap = RoostWidgetStore.read(context)
+            if (snap.status == "break" && WidgetBreak(snap.activeBreakStartMs, nowMs).expired) {
+                RoostWidgetStore.stopFromWidget(context, nowMs)
+                snap = RoostWidgetStore.read(context)
+            }
             val focusSec = RoostWidgetStore.computeFocusSeconds(snap, nowMs)
             val openPi = openAppIntent(context)
 
@@ -59,12 +63,16 @@ object RoostWidgetUpdater {
                 views.setTextViewText(R.id.focus_subject, displaySubj)
                 views.setTextViewText(
                     R.id.focus_elapsed,
-                    if (snap.status == "idle") "Idle" else RoostWidgetStore.formatDurationShort(focusSec)
+                    when (snap.status) {
+                        "idle" -> "Idle"
+                        "break" -> "On break"
+                        else -> RoostWidgetStore.formatDurationShort(focusSec)
+                    }
                 )
                 views.setTextViewText(
                     R.id.btn_primary,
                     when (snap.status) {
-                        "running" -> "Break"
+                        "running" -> "Take a break"
                         "break" -> "Resume"
                         else -> "Start"
                     }

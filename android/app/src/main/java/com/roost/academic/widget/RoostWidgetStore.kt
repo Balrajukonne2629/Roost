@@ -112,6 +112,7 @@ object RoostWidgetStore {
         val sessionId = UUID.nameUUIDFromBytes("roost:widget:$nowMs:$subj".toByteArray()).toString()
         prefs(context).edit()
             .putString("status", "running")
+            .putBoolean("started_by_widget", true)
             .putString("session_id", sessionId)
             .putLong("started_at_ms", nowMs)
             .putLong("accumulated_break_ms", 0L)
@@ -134,7 +135,9 @@ object RoostWidgetStore {
     fun resume(context: Context, nowMs: Long = System.currentTimeMillis()) {
         val snap = read(context)
         if (snap.status != "break") return
-        val addedBreak = max(0L, nowMs - snap.activeBreakStartMs)
+        val active = WidgetBreak(snap.activeBreakStartMs, nowMs)
+        if (active.expired) return stopFromWidget(context, active.endMs)
+        val addedBreak = active.durationMs
         prefs(context).edit()
             .putString("status", "running")
             .putLong("accumulated_break_ms", snap.accumulatedBreakMs + addedBreak)
@@ -145,13 +148,9 @@ object RoostWidgetStore {
     fun stopFromWidget(context: Context, nowMs: Long = System.currentTimeMillis()) {
         val snap = read(context)
         if (snap.status == "idle" || snap.sessionId.isEmpty()) return
-        val focusSec = max(1L, computeFocusSeconds(snap, nowMs))
-        val activeBreakMs = if (snap.status == "break" && snap.activeBreakStartMs > 0L) {
-            max(0L, nowMs - snap.activeBreakStartMs)
-        } else {
-            0L
-        }
-        val totalBreakSec = (snap.accumulatedBreakMs + activeBreakMs) / 1000L
+        val active = WidgetBreak(if (snap.status == "break") snap.activeBreakStartMs else 0L, nowMs)
+        val focusSec = max(1L, computeFocusSeconds(snap, active.endMs))
+        val totalBreakSec = (snap.accumulatedBreakMs + active.durationMs) / 1000L
 
         val queue = readPendingStops(context)
         val p = prefs(context)
@@ -161,7 +160,7 @@ object RoostWidgetStore {
             put("team_id", p.getString("owner_team_id", "") ?: "")
             put("subject", snap.runningSubject)
             put("started_at_ms", snap.startedAtMs)
-            put("ended_at_ms", nowMs)
+            put("ended_at_ms", active.endMs)
             put("focus_seconds", focusSec)
             put("break_seconds", totalBreakSec)
             put("break_count", snap.breakCount)
@@ -221,7 +220,22 @@ object RoostWidgetStore {
         teamId: String = ""
     ) {
         ensureTodayReset(context)
+        // A cold app launch can precede the next widget alarm.
+        val current = read(context)
+        if (current.status == "break") {
+            val active = WidgetBreak(current.activeBreakStartMs, System.currentTimeMillis())
+            if (active.expired) {
+                stopFromWidget(context, active.endMs)
+                if (current.sessionId == sessionId) return
+            } else if (status == "idle" && current.sessionId != "" &&
+                prefs(context).getString("owner_user_id", "") == userId &&
+                prefs(context).getString("owner_team_id", "") == teamId &&
+                prefs(context).getBoolean("started_by_widget", false)) {
+                return
+            }
+        }
         val edit = prefs(context).edit()
+            .putBoolean("started_by_widget", false)
             .putString("status", status)
             .putString("session_id", sessionId)
             .putLong("started_at_ms", startedAtMs)

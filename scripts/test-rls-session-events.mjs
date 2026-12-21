@@ -82,6 +82,18 @@ try {
     if (!ok) process.exitCode = 1;
   }
 
+  const recovered = randomUUID();
+  const past = Date.now() - 3 * 86400_000;
+  for (const [seq, type, offset] of [[0, "start", 0], [1, "break", 60_000], [2, "stop", 7260_000]]) {
+    const timestamp = new Date(past + offset);
+    const { rows } = await query(owner, `insert into public.session_events
+      (session_id, user_id, team_id, event_type, subject, seq, occurred_at)
+      values ($1, $2, $3, $4, 'Math', $5, $6) returning occurred_at, seq, event_type`,
+    [recovered, owner, a.id, type, seq, timestamp]);
+    assert.deepEqual(rows, [{ occurred_at: timestamp, seq, event_type: type }]);
+  }
+  console.log("PASS backdated stop seq 2 at break start + 2h, three-day recovery");
+
   const open = randomUUID();
   await append(open, "start", 0);
   await query(owner, "select leave_team()");
