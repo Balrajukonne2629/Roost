@@ -4,7 +4,7 @@
 **Owner:** Balu
 **Builder:** Antigravity with the Gemini 4 Hydrogen model, plus the skills listed in section 9
 **Planner and reviewer:** Claude
-**Companion files:** `DECISIONS.md` (locked decisions, wins over this file if they conflict), `BUG_LEDGER.md` (bugs this build must not repeat), `REUSE_AUDIT.md` (what to port from the old app), `DATABASE_DESIGN.md` (written next, before any database work), `AGENTS.md` (rules file for Antigravity)
+**Companion files:** `docs/DECISIONS.md` (locked decisions, wins over this file if they conflict), `BUG_LEDGER.md` (bugs this build must not repeat), `REUSE_AUDIT.md` (what to port from the old app), `docs/DATABASE_DESIGN.md`, `AGENTS.md` (rules file for Antigravity)
 
 ---
 
@@ -37,7 +37,7 @@ Roost is a study app for groups of students. Each member runs a focus timer, log
 5. Tasks, calendar, chat, announcements, vault, search, notifications.
 6. A pilot with outside teams to check people actually use it.
 
-**Non-goals for v1** (see `DECISIONS.md` section 10): mentor model and hosting, leaderboard, more than one team per user, solo mode, hide-my-subject, importing old data, offline sync (comes after the core works online).
+**Non-goals for v1**: mentor model and hosting, leaderboard, solo mode, hide-my-subject, importing old data, offline sync (comes after the core works online).
 
 **Success (pilot)**: see section 12.
 
@@ -46,11 +46,11 @@ Roost is a study app for groups of students. Each member runs a focus timer, log
 | Role | Description |
 |---|---|
 | Visitor | Not signed in. |
-| New user | Signed in, not in a team. Can create a team, request to join, or accept an invite. Can view their own past study history (read only). |
-| Member | In one team. Uses all features. Sees what the visibility table allows. |
+| New user | Signed in with no teams. Can create a team, request membership, accept an invite or view read-only history of their own sessions and goals. |
+| Member | Belongs to one through five teams. Selects the active team on each device. Permissions depend on the selected team. |
 | Admin | A member with team control. A team can have several. |
 
-The visibility and permission rules are in `DECISIONS.md` sections 2 and 4. Do not restate them in code comments. Read them.
+The visibility and permission rules are in `docs/DECISIONS.md` decisions 2–8 and 12. Do not restate them in code comments. Read them.
 
 ---
 
@@ -72,22 +72,22 @@ Notation: `[B-123]` is a ledger row this requirement closes. `[D-07]` is a decis
 ### 5.2 Teams (R-TEAM)
 
 - **R-TEAM-01** Create a team: name and a unique team ID (lowercase letters, digits, dashes, 3 to 30 characters). The creator becomes admin. A join code is generated. [D-02]
-- **R-TEAM-02** A user belongs to at most one team. Enforced by the database, not only the screen. [D-01]
-- **R-TEAM-03** Join request: a user enters a team ID or join code and sends a request. One pending request at a time. The user can cancel it. A waiting screen shows while pending. [D-04, D-10]
+- **R-TEAM-02** A user can belong to up to five teams. A database insert trigger locks per user and enforces the limit for all admission paths.
+- **R-TEAM-03** Request membership by join code only. Allow one pending request per team and five pending requests per user. Users can see and cancel their pending requests. Rate-limit attempts separately. Team creation and invite acceptance preserve unrelated requests.
 - **R-TEAM-04** There is no way to search or list teams. [D-05]
 - **R-TEAM-05** Admin approves or denies requests. The requester and the admin both get a notification. [D-10]
 - **R-TEAM-06** Admin invites by email. The invited person, once signed in with that email, sees the invite and accepts or declines. Invites expire after 14 days. [D-11]
 - **R-TEAM-07** Admin can reset the join code. The old code stops working immediately. [D-12]
 - **R-TEAM-08** Admin can promote a member to admin and demote another admin. The last admin cannot be demoted or leave. [D-06, D-09]
-- **R-TEAM-09** A member can leave instantly after a confirm dialog. Admins get a notification. The last admin must first hand over admin or delete the team. [D-13, D-09]
+- **R-TEAM-09** Confirm departure from the specified team. Stop and save its running session. Preserve other memberships and any timer belonging to another team. Notify admins. The last admin must hand over or delete that team.
 - **R-TEAM-10** Admin can remove a member. [D-14]
-- **R-TEAM-11** After leaving or being removed, access to team data ends. The person's own sessions stay tagged to the old team, stay readable by them in a read-only history page, and do not count toward any team they join later. Team totals do not change. [D-15]
-- **R-TEAM-12** Delete team: admin only, confirm by typing the team name. Data is hidden immediately, recoverable by an admin for 30 days, then removed. [DECISIONS section 9]
+- **R-TEAM-11** Leaving or removal ends shared access only for that team. Owners retain read-only history of their sessions and goals and can still delete personal tasks. Preserve original team attribution and team totals.
+- **R-TEAM-12** Delete team: admin only, confirm by typing the team name. Data is hidden immediately, recoverable by an admin for 30 days, then removed.
 - **R-TEAM-13** Team settings: admin edits team name. The team ID cannot change.
 
 **Isolation acceptance (every table, automated):**
-1. A user in team A cannot select, insert, update, or delete any row belonging to team B.
-2. A user with no team cannot read any team data. They can read only their own sessions.
+1. Membership in A grants no access to B shared content. Members of both teams can use each independently and cannot move attributed rows between them.
+2. A user with zero teams retains a read-only history page of their own sessions and goals. Shared team data remains inaccessible.
 3. A member cannot perform an admin action (approve, remove, reset code, promote, delete team).
 4. Private rows (session notes, personal tasks, private events, personal goals) are not visible to teammates or to admins.
 5. Storage objects follow the same rules.
@@ -98,12 +98,12 @@ Notation: `[B-123]` is a ledger row this requirement closes. `[D-07]` is a decis
 Open item O-1 (pause versus break) is decided before this milestone starts. Default used below: one "break" action; the old separate "pause" is dropped.
 
 - **R-TIMER-01** Start needs a subject (an activity). Starting creates a session with a client-generated deterministic ID and appends a `start` event. [D-26, D-27]
-- **R-TIMER-02** The timer is one state machine with the states idle, running, break. Every transition (start, break, resume, stop) is one mutation that appends one row to `session_events`. Invalid transitions (for example resume while running) are rejected. [B-001, D-26]
+- **R-TIMER-02** The database enforces one running session per user across all teams and devices. Its starting team is immutable. The timer is one server-backed state machine with the states idle, running, break. Every transition (start, break, resume, stop) is one mutation that appends one row to `session_events`. Invalid transitions (for example resume while running) are rejected. [B-001, D-26]
 - **R-TIMER-03** Focus time and break time are computed from events and timestamps. Nothing is read from localStorage as the source of truth. [B-003, B-020]
 - **R-TIMER-04** Stop saves exactly one `study_sessions` row. Double tapping Stop, a retry, or two devices stopping the same session results in one row. [B-002, B-009, B-010, D-27]
 - **R-TIMER-05** The client never deletes "duplicate" rows. The unique key prevents them. [B-004]
 - **R-TIMER-06** A running session survives killing and reopening the app, a page reload, and 10 or more minutes in the background, with correct elapsed time.
-- **R-TIMER-07** A session auto-stops at 6 hours of focus and is saved capped, with a notification. [D-19]
+- **R-TIMER-07** Apply the six-hour stale-session rule lazily on server access. Save the capped session exactly once and notify the owner.
 - **R-TIMER-08** Checkpoint reminders: user picks 15, 30, 45, 60 minutes or a custom value. Each fires once per session, on Android and desktop. Changing the setting mid-session works. [B-005]
 - **R-TIMER-09** Manual session entry validates: end after start, not in the future, focus not over 6 hours. Invalid input shows a clear error.
 - **R-TIMER-10** Live presence: teammates see who is studying, the subject, and elapsed time within 5 seconds. Each member's time is computed from that member's own session. [B-006, D-38] See O-2 for the widget limitation.
@@ -114,13 +114,13 @@ Open item O-1 (pause versus break) is decided before this milestone starts. Defa
 - **R-SESS-01** Session list by day and week, newest first, for the signed-in user.
 - **R-SESS-02** Edit a session (subject, start, end, notes). Works on Android and desktop. Shows an error if it fails. Writes `edited_at`. [B-120, W-001]
 - **R-SESS-03** Delete a session. The app confirms a row was actually deleted before showing success. After delete, the session disappears everywhere, including any cache. [B-121, B-122, B-123, W-002, D-25]
-- **R-SESS-04** Only the owner can edit or delete a session. Admins cannot. [D-08]
+- **R-SESS-04** Only the owner with active membership in the original team can edit or delete a session. Former members retain read-only access.
 - **R-SESS-05** Activities (subjects): create, pick from recent, rename. Names are normalized so "dbms", "DBMS", and "DBMS " are one activity. Reuse the normalization logic from the old app.
 - **R-SESS-06** Session notes are visible only to the owner. [B-066]
 
 ### 5.5 Goals (R-GOAL)
 
-- **R-GOAL-01** Personal goals: weekly hours, monthly hours, or hours for one activity, with a start and end. Create, edit, archive, restore.
+- **R-GOAL-01** Personal goals: weekly hours, monthly hours, or hours for one activity, with a start and end. Create, edit, archive, restore. Mutations require active membership in the original team. Former members retain read-only access.
 - **R-GOAL-02** Goal progress is computed from sessions in the user's timezone. Saved goals persist across restart. [B-035]
 - **R-GOAL-03** Optional team goal (weekly hours), set by an admin and visible to all members. [D-18]
 - **R-GOAL-04** No hardcoded targets. The dashboard weekly goal comes from the user's own goal, falling back to daily goal times 7. [B-031]
@@ -145,7 +145,7 @@ Open item O-1 (pause versus break) is decided before this milestone starts. Defa
 - **R-HIVE-01** Keyword and rule based assistant. No LLM, no external call. [D-29]
 - **R-HIVE-02** Port the 14 existing intents. Fix "today" being treated as "this week". [B-027] Calendar intent filters by user. [B-029]
 - **R-HIVE-03** New team intents: team total today and this week, who studied most this week, team streak.
-- **R-HIVE-04** Personal intents read only the user's own data. Team intents read only the user's team.
+- **R-HIVE-04** Personal intents read only the user's own data. Team intents use one explicit authorized team_id per deterministic SQL call.
 - **R-HIVE-05** Named "Hive Intelligence" everywhere, never "AI Assistant". [B-032]
 - **R-HIVE-06** Unknown questions get a polite fallback with suggestions.
 
@@ -157,7 +157,7 @@ Open item O-1 (pause versus break) is decided before this milestone starts. Defa
 
 ### 5.10 Tasks and projects (R-TASK)
 
-- **R-TASK-01** Personal tasks (private) and group tasks (team). Fields: title, notes, priority, status, progress, due date, subtasks, comments, attachments, assignees.
+- **R-TASK-01** Personal tasks (private) and group tasks (team). Fields: title, notes, priority, status, progress, due date, subtasks, comments, attachments, assignees. Personal-task notes are private. Team-task notes are shared with authorized teammates.
 - **R-TASK-02** Group tasks: the creator or an admin can edit and delete. Assignees can change status and progress. Everyone in the team can view and comment. [B-064]
 - **R-TASK-03** Drag to reorder, and the order is kept after reopening.
 - **R-TASK-04** Projects have members through a join table with real user foreign keys. [B-071]
@@ -194,7 +194,7 @@ Open item O-1 (pause versus break) is decided before this milestone starts. Defa
 
 ### 5.15 Search (R-SEARCH)
 
-- **R-SEARCH-01** One database function per team, ranked in SQL. Covers tasks, events, sessions (own), vault, announcements, projects, chat, and members. [D-30, B-132, B-133]
+- **R-SEARCH-01** One database function per team, ranked in SQL. Covers tasks, events, sessions (own), vault, announcements, projects, chat, and members. [D-30, B-132, B-133] Exclude personal-task notes from searchable text, including searches by the owner.
 - **R-SEARCH-02** Multi-word queries match in any order. Tags and status are searched.
 - **R-SEARCH-03** Tapping a result opens that exact item. [B-134]
 - **R-SEARCH-04** Stale requests are cancelled so old results never overwrite new ones.
@@ -395,10 +395,10 @@ Task cards written after `DATABASE_DESIGN.md` is approved.
 | T-101 | Migration 0001: profiles, teams, team_members, join_requests, invites, row level security. |
 | T-102 | Isolation test harness: two or more users per team, runs against the live project and a local database. |
 | T-103 | Sign up, sign in, sign out, reset password, profile screens. |
-| T-104 | Onboarding: create team, request by ID or code, waiting screen, accept invite. |
+| T-104 | Onboarding and membership management support team creation, code-only requests, pending requests and direct invitations. |
 | T-105 | Admin screens: requests, invites, members, roles, code reset, remove. |
 | T-106 | Leave team, last admin rule, delete team with recovery window. |
-| T-107 | Read-only history page for users with no team. |
+| T-107 | Read-only history page for users with zero teams showing their own sessions and goals. |
 | T-108 | Complete isolation suite for every table and storage rule so far. |
 
 **Exit:** all R-AUTH and R-TEAM criteria met, isolation suite green on the live project, two real accounts tested on a real phone.

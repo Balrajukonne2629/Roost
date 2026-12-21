@@ -41,17 +41,18 @@ Every table has Row Level Security (RLS) enabled. Every team-owned table has `te
 - **RLS:**
   - Select: `is_team_member(id)` (no team listing/search; `R-TEAM-04`).
   - Update: `is_team_admin(id)` (`name`, `join_code`, `deleted_at`).
-  - Creation & soft-delete/restore go through `SECURITY DEFINER` RPCs (`create_team`, `soft_delete_team`, `restore_team`) to enforce one-team-per-user and confirmation rules atomically.
+  - Team creation and deletion use authorized SECURITY DEFINER RPCs. Creation preserves unrelated pending requests. All membership inserts share the five-team limit.
 
 ### 3. `team_members`
 - `team_id uuid not null references public.teams(id) on delete cascade`
-- `user_id uuid not null unique references public.profiles(id) on delete cascade` (enforces max 1 team per user in DB, `R-TEAM-02`)
+- `user_id uuid not null references public.profiles(id) on delete cascade`
 - `role text not null check (role in ('member', 'admin')) default 'member'`
 - `joined_at timestamptz not null default now()`
 - `primary key (team_id, user_id)`
+- An insert trigger takes a per-user lock before counting memberships. Enforce five teams across creation, invite acceptance, request approval and direct insertion.
 - **RLS:**
   - Select: `is_team_member(team_id)`.
-  - Mutations: via `SECURITY DEFINER` RPCs (`set_member_role`, `remove_team_member`, `leave_team`, `approve_join_request`, `accept_invite`) so the **last-admin invariant** (`R-TEAM-08`, `R-TEAM-09`) is enforced atomically in Postgres.
+  - Mutations use `set_member_role`, `remove_team_member`, `leave_team(p_team_id)`, `review_join_request` and `accept_invite`. Enforce last-admin protection per team. Keep `leave_team()` for exactly one membership. Leaving stops and saves a running session for that team.
 
 ### 4. `join_requests`
 - `id uuid primary key default gen_random_uuid()`
@@ -61,11 +62,11 @@ Every table has Row Level Security (RLS) enabled. Every team-owned table has `te
 - `created_at timestamptz not null default now()`
 - `reviewed_by uuid references public.profiles(id)`
 - `reviewed_at timestamptz`
-- **Unique partial index:** `unique (user_id) where status = 'pending'` (at most 1 pending request per user, `R-TEAM-03`).
+- Keep the partial unique index `join_requests_one_pending_per_user` on `(user_id, team_id) WHERE status = 'pending'`. Enforce five pending requests per user independently of the membership limit.
 - **RLS:**
   - Select: own requests (`auth.uid() = user_id`) or `is_team_admin(team_id)`.
-  - Update: requester can cancel own pending request (`status = 'cancelled'`); admin approves/denies via RPCs (`approve_join_request`, `deny_join_request`).
-  - Insert: via RPC `request_to_join_team(p_identifier text)` (matches `teams.slug` or `teams.join_code` without exposing `teams` list).
+  - Requesters can cancel their own pending requests. Admins use `review_join_request(p_request_id, p_approve)`.
+  - `request_to_join_team(p_identifier text)` accepts join codes only. Rate-limit attempts per user.
 
 ### 5. `invites`
 - `id uuid primary key default gen_random_uuid()`
@@ -78,13 +79,13 @@ Every table has Row Level Security (RLS) enabled. Every team-owned table has `te
 - **RLS:**
   - Select: `is_team_admin(team_id)` or `lower(email) = lower((select email from public.profiles where id = auth.uid()))`.
   - Insert: `is_team_admin(team_id)`.
-  - Update: invitee can decline own pending invite; accept goes through RPC `accept_invite(p_invite_id uuid)`.
+  - Update: invitee can decline own pending invite; accept goes through RPC `accept_invite(p_invite_id uuid)`. Acceptance preserves pending requests for other teams.
 
 ---
 
 ## Future Milestones (Entities Reserved)
 
-- **M2:** `activities`, `study_sessions` (keep `team_id` nullable/preserved on leave per `R-TEAM-11`), `session_events`, `goals`, `team_goals`.
+- **M2:** `activities`, `study_sessions`, `session_events`, `goals` and `team_goals`. Preserve non-null immutable session team attribution. Retain owner read access to historical sessions and goals after departure. Enforce one running session per user across teams and devices. Apply the six-hour stale-session rule lazily.
 - **M5:** `projects`, `project_members`, `tasks`, `task_assignees`, `calendar_events`.
 - **M6:** `chat_messages`, `chat_reactions`, `chat_reads`, `announcements`, `vault_items`, `notifications`, `notification_preferences`.
 - **M7:** `app_releases`.
