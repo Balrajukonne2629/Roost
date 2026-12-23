@@ -1,10 +1,12 @@
-# Roost Academic · v5.0
+# Roost Academic · v5.0.0
 
 A calm, private academic operating system for small student teams (2–5 members) — studying, projects, notes, GATE prep, and deadlines in one offline-first workspace.
 
 ---
 
-## 🚀 What's New in v5.0
+## Product Evolution: v5.0.0
+
+Roost's current version is **5.0.0**. This iteration brings together the following product changes:
 
 **Hive Intelligence** — Ask questions about your study data in plain language. 14+ query types (hours, streaks, recaps, goal pacing, recommendations) computed instantly and locally — no AI API, no cost, no hallucination risk.
 
@@ -15,6 +17,12 @@ A calm, private academic operating system for small student teams (2–5 members
 **Study Wellbeing** — New monthly heatmap view with day drill-down, alongside existing 7-day chart.
 
 **Core fixes** — Long study sessions now save reliably, task completion tracking fixed, correct default screen on launch, and multiple smaller UI/data bugs resolved.
+
+---
+
+## Screenshots
+
+The repository does not currently include screenshots of the running web, Android, or desktop interface. The architecture illustration below is the visual currently available in the repository; it is not an application screenshot.
 
 ---
 
@@ -32,6 +40,8 @@ A calm, private academic operating system for small student teams (2–5 members
 ## 🏛️ Architecture Overview
 
 Roost Academic follows a clean, modular **Repository & Offline-First Pattern**. The UI components never communicate directly with Supabase or external APIs; all operations flow through dedicated Repositories and Services.
+
+![Roost system architecture (light theme)](docs/roost-system-architecture.visual-check.1440x900.light.png)
 
 ```
 ┌─────────────────────────────────────────────────────────┐
@@ -99,8 +109,8 @@ src/
     ├── index.tsx                 # Redesigned Dashboard
     ├── timer.tsx                 # Study Timer
     ├── calendar.tsx              # Team Calendar
-    ├── tasks.tsx                 # Tasks & Kanban
-    ├── vault.tsx                 # Knowledge Vault
+    ├── tasks.tsx                  # Tasks & Kanban
+    ├── vault.tsx                  # Knowledge Vault
     ├── activity.tsx              # Team Activity Feed
     ├── team.tsx                  # Team Presence
     ├── assistant.tsx             # Hive Intelligence Assistant
@@ -171,31 +181,29 @@ VITE_SUPABASE_ANON_KEY=your-supabase-anon-key
 ### Running Locally
 
 ```bash
-# Web Dev Server
+# Web development server
 npm run dev
 
-# Desktop App (Tauri Dev)
+# Desktop app (Tauri development)
 npm run dev:desktop
 ```
 
-### Testing & Building
+### Application Builds
+
+- **Web production build**: `npm run build`
+- **Android**: Run `npm run build:capacitor`, then `npx cap sync android`, and open the project with `npx cap open android`. Android Studio can then build an APK or app bundle. See the [Android release guide](docs/ANDROID_RELEASE_GUIDE.md) for prerequisites and platform details.
+- **Desktop**: `npm run build:desktop` invokes the Tauri build configured in this repository.
+
+The repository currently has no published GitHub Releases or downloadable application packages. Build the target locally using the steps above.
+
+### Testing
 
 ```bash
-# Automated Test Suite (164+ tests)
+# Automated test suite (164+ tests)
 npm test
 
-# Type Checking
+# Type checking
 npx tsc --noEmit
-
-# Production Web Build
-npm run build
-
-# Android Sync & Build
-npm run build:capacitor
-npx cap sync android
-
-# Desktop Production Bundle (Windows NSIS / MSI)
-npm run build:desktop
 ```
 
 ---
