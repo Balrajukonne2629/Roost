@@ -12,9 +12,12 @@
 8. The database enforces one running session per user across teams and devices. The starting team is immutable. Break state lives on the server (`session_events`). Apply the six-hour stale-session rule lazily on access. Active team is per device. Timer and live status are global per user.
 9. Hive stays deterministic SQL. One team_id per call. Mentor is parked. Later contexts: team (team_id) and user-in-team (user_id, team_id).
 10. Break only. PRD O-1 stands. Use break and resume events. There is no pause event.
+    - With migration 0026, every client, including the Android widget through the app, must pass the active session's observed `seq` as `p_expected_seq` to `take_break` and `resume_session`, together with `p_session_id`. Use the sequence seen before the action. Retry with the same pair. On a stale sequence, refresh server state and require a new user action before sending another transition. The widget opens the app and never advances the sequence itself.
 11. The v1 widget displays server timer state. Buttons open the app, which calls the server. The widget stores no credential and makes no local timer changes. Decide offline widget start in Phase 8. This overrides earlier widget behavior in PRD section 11 and O-2.
 12. Users with zero teams keep a read-only history page for their own sessions and goals (PRD T-107).
 13. Create storage buckets only for actual upload paths in code. Use the existing `activities` table. Drop the proposed `team_activities` work.
+14. Approved for leave and admin removal only. Stop and save that team's timer at server time in the same transaction as membership deletion. Preserve other teams' timers. Exclude open breaks from focus and apply lazy expiry at six hours of focus or two hours on an open break. Retries cannot duplicate or extend the session. A valid earlier offline stop synced after departure may shorten it.
+    - Existing draft, pending approval. Team soft-delete saves affected timers. Hard-delete drops them without saving.
 
 ## Phase 0b documentation reconciliation
 
@@ -29,3 +32,15 @@ These decisions govern v2. The table records changes from earlier requirements a
 ## Backlog
 
 - chore: adopt generated Supabase types (25 narrowed fields)
+
+### Next phase
+
+- **App timer transitions (open)** — Break, resume, stop and automatic break expiry still insert directly into `session_events` in `src/hooks/use-timer.ts`. These writes are blocked. Only start uses the server RPC. Move the remaining transitions to server calls and verify expiry and retries before release.
+
+### Widget phase
+
+- **Silent loss of a local start (open)** — Android's `startFromWidget` records a running timer locally without a server start. Opening the app can sync an idle state over it before a stop is queued, losing the session without warning. Verify recovery when the app opens during a widget-started session.
+
+### Phase 6
+
+- **R-SEARCH-01 (open)** — In `scripts/test-rls-multi-team.mjs`, “team notes shared and personal notes excluded from search” fails on both 0025 and 0026. Searching for a marker found only in a personal task's notes returns one task for its owner (expected zero). The teammate and admin received zero matches. Keep the assertion enabled. Exclude personal notes from searchable text even for the owner while retaining shared task note search.

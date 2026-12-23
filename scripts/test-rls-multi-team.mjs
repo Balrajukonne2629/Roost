@@ -165,14 +165,12 @@ try {
     await memberships([other]);
   });
 
-  const startSession = `insert into session_events
-      (session_id,user_id,team_id,event_type,subject,seq,occurred_at)
-      values (gen_random_uuid(),$1,$2,'start','Study',0,now()-interval '10 minutes') returning session_id`;
+  const startSession = "select session_id from public.start_session($1,'Study')";
   await check(4, "second running session denied across teams", async () => {
     await fillMemberships(2);
-    await one(bob, startSession, [bob, team.id]);
+    await one(bob, startSession, [team.id]);
     await asUser(client, bob, async () => {
-      const error = await expectThrows(client, () => client.query(startSession, [bob, other.id]),
+      const error = await expectThrows(client, () => client.query(startSession, [other.id]),
         "second running session");
       assert.ok(["23505", "P0001", "23514"].includes(error.code), error.message);
     });
@@ -181,7 +179,7 @@ try {
   await check(4, "leave saves the running session for that team", async () => {
     const id = await pending(bob, team);
     await one(alice, approve, [id]);
-    const start = await one(bob, startSession, [bob, team.id]);
+    const start = await one(bob, startSession, [team.id]);
     await one(bob, "select leave_team()");
     const saved = await one(bob, "select team_id,focus_seconds from study_sessions where id=$1", [start.session_id]);
     assert.equal(saved.team_id, team.id);
@@ -323,7 +321,7 @@ try {
     live_status: ["user_id,state", "$2,'idle'"],
     notifications: ["user_id,type,title", "$2,'test','Note'"],
     projects: ["created_by,name", "$2,'Project'"],
-    session_events: ["user_id,session_id,event_type,subject,seq", "$2,gen_random_uuid(),'start','Math',0"],
+    session_events: null, // Seed via the authenticated start RPC.
     study_sessions: ["user_id,id,subject,started_at,ended_at,focus_seconds",
       "$2,gen_random_uuid(),'Math',now()-interval '1 hour',now(),3600"],
     task_comments: ["user_id,body,task_id", "$2,'Comment',$3"],
@@ -333,6 +331,11 @@ try {
     vault_items: ["uploader_id,kind,title,url", "$2,'link','Site','https://example.com'"],
   };
   async function seed(table, target, user = bob, parent = []) {
+    if (table === "session_events") {
+      const start = await one(user, "select session_id from start_session($1,'Math')", [target.id]);
+      const { id } = await one(user, "select id from session_events where session_id=$1", [start.session_id]);
+      return { key: "id", id };
+    }
     const [columns, values] = fixtures[table];
     const key = ["live_status", "team_members"].includes(table) ? "user_id" : "id";
     const { rows: [row] } = await client.query(

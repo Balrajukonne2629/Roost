@@ -575,6 +575,27 @@ export interface Database {
     };
     Views: Record<string, never>;
     Functions: {
+      start_session: {
+        Args: {
+          p_team_id: string;
+          p_subject: string;
+          p_activity_id?: string | null;
+          p_session_id?: string;
+        };
+        Returns: {
+          user_id: string;
+          team_id: string;
+          session_id: string;
+          subject: string;
+          activity_id: string | null;
+          started_at: string;
+          state: "studying" | "break";
+          state_since: string;
+          breaks: string;
+          break_count: number;
+          seq: number;
+        };
+      };
       create_team: {
         Args: { p_name: string; p_slug: string };
         Returns: Database["public"]["Tables"]["teams"]["Row"];

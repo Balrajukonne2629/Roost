@@ -6,36 +6,14 @@ import { USERS, asUser, expectThrows, seedTestUsers } from "./rls-harness.mjs";
 const client = await connectDb();
 const { alice: admin, bob: owner, carol: outsider, dave: teammate } = USERS;
 const session = randomUUID();
-const insert = `insert into public.session_events
-  (session_id, user_id, team_id, event_type, subject, seq)
-  values ($1, $2, $3, $4, 'Calculus', $5) returning event_type, seq`;
 const query = (user, sql, params = []) => asUser(client, user, () => client.query(sql, params));
+const start = "select * from public.start_session($1,'Calculus',null,$2)";
+const takeBreak = "select public.take_break($1,0)";
 
-async function denied(user, label, values, code = "42501") {
-  await asUser(client, user, async () => {
-    const err = await expectThrows(client, () => client.query(insert, values), label, { code });
-    if (code === "23514") assert.equal(err.constraint, "session_events_event_type_check");
-    console.log("PASS", label, err.code, err.message);
-  });
-}
-
-// Keep successful inserts so the owner's attempt encounters any stolen sequence.
-// Recover SQL errors before asUser resets the role.
-async function tryBreak(id, user, team) {
-  return asUser(client, user, async () => {
-    await client.query("savepoint try_break");
-    try {
-      const result = await client.query(insert, [id, user, team, "break", 1]);
-      assert.deepEqual(result.rows, [{ event_type: "break", seq: 1 }]);
-      return { code: null, detail: "INSERT 1" };
-    } catch (err) {
-      await client.query("rollback to try_break");
-      if (!["42501", "23505"].includes(err.code)) throw err;
-      return { code: err.code, detail: `${err.code} ${err.message}` };
-    } finally {
-      await client.query("release try_break");
-    }
-  });
+async function denied(user, label, sql, values) {
+  await asUser(client, user, () =>
+    expectThrows(client, () => client.query(sql, values), label, { code: "42501" }));
+  console.log("PASS", label);
 }
 
 try {
@@ -49,23 +27,37 @@ try {
   }
 
   async function append(id, type, seq) {
-    const result = await query(owner, insert, [id, owner, a.id, type, seq]);
-    assert.deepEqual(result.rows, [{ event_type: type, seq }]);
+    const rpc = { break: "take_break", resume: "resume_session", stop: "stop_session" };
+    if (type === "start") await query(owner, start, [a.id, id]);
+    else if (type === "stop") await query(owner, "select public.stop_session($1)", [id]);
+    else await query(owner, `select public.${rpc[type]}($1,$2)`, [id, seq - 1]);
+    const result = await query(owner, `select event_type, seq, user_id, team_id
+      from public.session_events where session_id=$1 and seq=$2`, [id, seq]);
+    assert.deepEqual(result.rows, [{ event_type: type, seq, user_id: owner, team_id: a.id }]);
     console.log("PASS owner", type, seq);
   }
 
   await append(session, "start", 0);
-  await denied(owner, "pause rejected by CHECK", [session, owner, a.id, "pause", 1], "23514");
-  await denied(admin, "teammate cannot impersonate owner", [session, owner, a.id, "break", 1]);
-  await denied(outsider, "outsider cannot insert into Alpha", [session, outsider, a.id, "break", 1]);
+  // The API cannot emit pause. Check the database constraint outside RLS.
+  const invalid = await expectThrows(client, () => client.query(`insert into public.session_events
+    (session_id,user_id,team_id,event_type,subject,seq) values ($1,$2,$3,'pause','Math',1)`,
+    [session, owner, a.id]), "pause rejected by CHECK", { code: "23514" });
+  assert.equal(invalid.constraint, "session_events_event_type_check");
+  await denied(admin, "teammate cannot impersonate owner", takeBreak, [session]);
+  await denied(outsider, "outsider cannot start in Alpha", start, [a.id, randomUUID()]);
+  await denied(outsider, "outsider cannot append in Alpha", takeBreak, [session]);
+  await denied(owner, "owner cannot bypass the transition RPC", `insert into public.session_events
+    (session_id,user_id,team_id,event_type,subject,seq) values ($1,$2,$3,'break','Math',1)`,
+    [session, owner, a.id]);
   await append(session, "break", 1);
   await append(session, "resume", 2);
   await append(session, "stop", 3);
 
   const read = "select id from public.session_events where session_id=$1";
   assert.equal((await query(owner, read, [session])).rowCount, 4);
-  assert.equal((await query(outsider, read, [session])).rowCount, 0);
-  console.log("PASS owner reads 4 rows, outsider reads 0 rows");
+  for (const user of [admin, teammate, outsider]) {
+    assert.equal((await query(user, read, [session])).rowCount, 0);
+  }
 
   for (const [label, user, team] of [
     ["same team", teammate, a.id],
@@ -73,33 +65,33 @@ try {
   ]) {
     const id = randomUUID();
     await append(id, "start", 0);
-    const otherResult = await tryBreak(id, user, team);
-    const ownerResult = await tryBreak(id, owner, a.id);
-    const ok = otherResult.code === "42501" && ownerResult.code === null;
-    console.log(ok ? "PASS" : "FAIL", label, "session_id ownership");
-    console.log("  B break seq 1 expected 42501, got", otherResult.detail);
-    console.log("  A break seq 1 expected INSERT 1, got", ownerResult.detail);
-    if (!ok) process.exitCode = 1;
+    assert.equal((await query(user, "select is_team_member($1) as member", [team])).rows[0].member, true);
+    await denied(user, label + " cannot claim break seq 1", takeBreak, [id]);
+    await append(id, "break", 1);
+    await append(id, "stop", 2);
   }
 
   const recovered = randomUUID();
-  const past = Date.now() - 3 * 86400_000;
-  for (const [seq, type, offset] of [[0, "start", 0], [1, "break", 60_000], [2, "stop", 7260_000]]) {
-    const timestamp = new Date(past + offset);
-    const { rows } = await query(owner, `insert into public.session_events
-      (session_id, user_id, team_id, event_type, subject, seq, occurred_at)
-      values ($1, $2, $3, $4, 'Math', $5, $6) returning occurred_at, seq, event_type`,
-    [recovered, owner, a.id, type, seq, timestamp]);
-    assert.deepEqual(rows, [{ occurred_at: timestamp, seq, event_type: type }]);
-  }
+  await append(recovered, "start", 0);
+  await append(recovered, "break", 1);
+  // Simulate three days without a read. Only the fixture can set server time.
+  await client.query(`update active_sessions set started_at=now()-interval '3 days',
+    state_since=now()-interval '3 days'+interval '1 minute' where session_id=$1`, [recovered]);
+  await client.query(`update session_events set occurred_at=now()-interval '3 days'+seq*interval '1 minute'
+    where session_id=$1`, [recovered]);
+  await query(owner, "select get_active_session()");
+  const stop = await query(owner, `select seq, event_type, occurred_at=now()-interval '3 days'
+    +interval '121 minutes' as on_time from session_events where session_id=$1 and seq=2`, [recovered]);
+  assert.deepEqual(stop.rows, [{ seq: 2, event_type: "stop", on_time: true }]);
   console.log("PASS backdated stop seq 2 at break start + 2h, three-day recovery");
 
   const open = randomUUID();
   await append(open, "start", 0);
-  await query(owner, "select leave_team()");
+  await query(owner, "select leave_team($1)", [a.id]);
   const membership = await query(owner, "select is_team_member($1) as active", [a.id]);
   assert.equal(membership.rows[0].active, false);
-  await denied(owner, "departed owner cannot append", [open, owner, a.id, "break", 1]);
+  await denied(owner, "departed owner cannot append", takeBreak, [open]);
+  await denied(owner, "departed owner cannot restart", start, [a.id, randomUUID()]);
 } finally {
   await client.query("rollback");
   await client.end();

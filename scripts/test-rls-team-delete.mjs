@@ -48,7 +48,7 @@ try {
     ["announcements", "author_id,title,body", "$2,'Notice','Body'", true],
     // Author-only by design, moderation undecided.
     ["chat_messages", "user_id,body", "$2,'Hello'", false],
-    ["live_status", "user_id,state", "$2,'idle'", false],
+    ["live_status", null, null, false],
     ["projects", "created_by,name", "$2,'Study'", true],
     ["tasks", "creator_id,scope,title", "$2,'team','Shared'", true],
     ["tasks", "creator_id,scope,title", "$2,'personal','Private'", false],
@@ -58,9 +58,11 @@ try {
   for (const [table, columns, values, adminAllowed] of fixtures) {
     const key = table === "live_status" ? "user_id" : "id";
     const label = table === "tasks" ? (adminAllowed ? "tasks.team" : "tasks.personal") : table;
-    const { rows: [row] } = await query(owner,
-      `insert into public.${table} (team_id,${columns}) values ($1,${values}) returning ${key}`,
-      [alpha.id, owner]);
+    const { rows: [row] } = table === "live_status"
+      ? await query(owner, "select user_id from public.start_session($1,'Study')", [alpha.id])
+      : await query(owner,
+        `insert into public.${table} (team_id,${columns}) values ($1,${values}) returning ${key}`,
+        [alpha.id, owner]);
     const sql = `delete from public.${table} where ${key}=$1 returning ${key}`;
     const args = [row[key]];
     targets.push({ table, label, sql, args, adminAllowed });

@@ -153,6 +153,20 @@ export function useTimer(userId: string | undefined, teamId: string | undefined)
 
   const appendEvent = async (ev: TimerEvent) => {
     if (!userId || !teamId) throw new Error("Team and user required");
+    if (ev.eventType === "start") {
+      const { data, error } = await getSupabase().rpc("start_session", {
+        p_team_id: teamId,
+        p_subject: ev.subject,
+        p_activity_id: ev.activityId,
+        p_session_id: ev.sessionId,
+      });
+      if (error) throw new Error(error.message || "Could not start timer");
+      if (!data || data.session_id !== ev.sessionId || data.user_id !== userId || data.team_id !== teamId) {
+        throw new Error("Could not confirm timer start");
+      }
+      ev.occurredAtMs = Date.parse(data.started_at);
+      return;
+    }
     const { data, error } = await getSupabase()
       .from("session_events")
       .insert({
