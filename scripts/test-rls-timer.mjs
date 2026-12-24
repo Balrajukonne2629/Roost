@@ -538,6 +538,32 @@ try {
     if (current.id) await one(stopSql, [current.id]);
     return (await start()).session_id;
   });
+  for (const [op, seq] of [["take_break", 0], ["resume_session", 1]]) {
+    await repeat(op + " commits before stale stop", async () => {
+      const id = await freshTimer();
+      if (seq === 1) await transaction(() => one("select take_break($1,0)", [id]));
+      // race() queues both connections at the same advisory lock in this order.
+      // The first transaction releases the lock only on commit.
+      const [change, stale] = await race(
+        [`select * from public.${op}($1,$2)`, [id, seq]],
+        ["select public.stop_session($1,$2::integer)", [id, seq]]
+      );
+      assert.ifError(change.error);
+      assert.equal(change.row.seq, seq + 1);
+      assert.equal(stale.error?.code, "22023");
+      assert.equal(stale.error.message, "Stale timer transition");
+      const active = await db.query("select * from active_sessions where session_id=$1", [id]);
+      assert.deepEqual(active.rows, [change.row]);
+      assert.equal((await db.query("select from study_sessions where id=$1", [id])).rowCount, 0);
+      assert.equal((await db.query("select from session_events where session_id=$1", [id])).rowCount, seq + 2);
+      await transaction(async () => {
+        for (let i = 0; i < 2; i++) {
+          assert.equal((await one("select stop_session($1,$2::integer) as id", [id, seq + 1])).id, id);
+        }
+        await saved(id);
+      });
+    });
+  }
   await check("concurrent stops save once", async () => {
     const id = await freshTimer();
     const outcomes = await race([stopSql, [id]], [stopSql, [id]]);

@@ -33,9 +33,11 @@ These decisions govern v2. The table records changes from earlier requirements a
 
 - chore: adopt generated Supabase types (25 narrowed fields)
 
-### Next phase
+### App timer integration (manual test pending)
 
-- **App timer transitions (open)** — Break, resume, stop and automatic break expiry still insert directly into `session_events` in `src/hooks/use-timer.ts`. These writes are blocked. Only start uses the server RPC. Move the remaining transitions to server calls and verify expiry and retries before release.
+- The timer page uses the authenticated user's global active session. Selecting a team changes the context for the next start and manual entry. The active timer keeps its original team.
+- Break, resume and stop use the session ID and the observed event sequence. Migration 0028 adds the sequence-aware stop overload. The original one-argument and offline timestamp overloads remain available. Never automatically replay a stale action against a newer sequence.
+- The server saves timer summaries and updates presence. The app refreshes on open, focus and reconnect. At a break or focus deadline it requests server state so the server can apply lazy expiry. Manual session entry and the legacy widget queue remain separate.
 
 ### Widget phase
 

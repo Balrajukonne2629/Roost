@@ -111,14 +111,14 @@ export function computeTimerSnapshot(state: TimerState, nowMs: number) {
       ? Math.floor((nowMs - state.activeBreakStartMs) / 1000)
       : 0;
   const focusSeconds = calcFocusSeconds(
-    state.startedAtMs,
+    state.startedAtMs + state.accumulatedBreakSec * 1000,
     state.status === "break" ? state.activeBreakStartMs : nowMs,
-    state.accumulatedBreakSec,
+    0,
     0
   );
   return {
     focusSeconds,
-    breakSeconds: state.accumulatedBreakSec + activeBreakSec,
+    breakSeconds: Math.floor(state.accumulatedBreakSec + activeBreakSec),
     reachedCap: focusSeconds >= MAX_FOCUS_SECONDS,
   };
 }

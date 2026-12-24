@@ -12,8 +12,8 @@ import { useActivities } from "@/hooks/use-activities";
 import { useAuth } from "@/hooks/use-auth";
 import { useLiveStatus } from "@/hooks/use-live-status";
 import { useSessions } from "@/hooks/use-sessions";
-import { useTeam } from "@/hooks/use-team";
 import { useTeamProfiles } from "@/hooks/use-team-profiles";
+import { useTeamSelection } from "@/hooks/use-team";
 import { useTimer, type SessionSummary } from "@/hooks/use-timer";
 import { notifyUser } from "@/lib/notifications";
 import { computeTimerSnapshot } from "@/lib/timer-machine";
@@ -32,11 +32,13 @@ function formatDuration(sec: number): string {
 
 function TimerPage() {
   const { user, loading: authLoading } = useAuth();
-  const { team, isLoading: teamLoading } = useTeam(user?.id, user?.email);
+  const memberships = useTeamSelection(user?.id);
+  const { teams, team, selectTeam } = memberships;
   const { getMember } = useTeamProfiles(team?.id, user?.id);
   const { activities, createOrFindActivity } = useActivities(team?.id, user?.id);
-  const { state, startTimer, breakTimer, resumeTimer, stopTimer, isStopping } =
-    useTimer(user?.id, team?.id);
+  const timer = useTimer(user?.id, team?.id);
+  const { state, startTimer, breakTimer, resumeTimer, stopTimer, isPending } = timer;
+  const origin = teams.find(t => t.id === timer.runningTeamId);
   const { rows: liveRows, nowMs: liveNowMs, isLoading: liveLoading, error: liveError } =
     useLiveStatus(team?.id);
   const { createManualSession } = useSessions(user?.id, team?.id);
@@ -54,7 +56,8 @@ function TimerPage() {
   const [mNotes, setMNotes] = useState("");
 
   const firedCheckpointRef = useRef<string | null>(null);
-  const autoStoppingRef = useRef<string | null>(null);
+  const [starting, setStarting] = useState(false);
+  const startPending = useRef(false);
 
   useEffect(() => {
     if (state.status === "idle") return;
@@ -77,30 +80,7 @@ function TimerPage() {
     }
   }, [checkpointMin, snapshot.focusSeconds, state.sessionId, state.status, state.subject]);
 
-  // Auto-stop at 6 hours (R-TIMER-07)
-  useEffect(() => {
-    if (
-      state.status === "idle" ||
-      !state.sessionId ||
-      !snapshot.reachedCap ||
-      autoStoppingRef.current === state.sessionId
-    ) {
-      return;
-    }
-    autoStoppingRef.current = state.sessionId;
-    void stopTimer()
-      .then((res) => {
-        if (!res) return;
-        setSummary(res);
-        return notifyUser(
-          "Session auto-stopped at 6 hours",
-          `${res.subject} was saved at the 6-hour limit.`
-        );
-      })
-      .catch((err) => toast.error(err instanceof Error ? err.message : "Auto-stop failed"));
-  }, [snapshot.reachedCap, state.sessionId, state.status, stopTimer]);
-
-  if (authLoading || (user && teamLoading)) {
+  if (authLoading || (user && (timer.isLoading || (!timer.runningTeamId && memberships.isLoading)))) {
     return (
       <div className="mx-auto max-w-lg rounded-xl border border-border bg-card p-5 text-sm text-muted-foreground">
         Loading timer…
@@ -108,7 +88,18 @@ function TimerPage() {
     );
   }
 
-  if (!user || !team) {
+  const refreshError = timer.error ?? memberships.error;
+  const retry = () => {
+    void timer.refresh();
+    void memberships.refetch();
+  };
+  if (user && refreshError && (!timer.hasSnapshot || (!team && !timer.runningTeamId))) {
+    return <div role="alert" className="mx-auto max-w-lg space-y-3">
+      <p>Could not load the timer. {refreshError.message}</p>
+      <Button onClick={retry}>Retry</Button>
+    </div>;
+  }
+  if (!user || (!team && !timer.runningTeamId)) {
     return (
       <div className="mx-auto max-w-lg rounded-xl border border-border bg-card p-5">
         <p className="text-sm text-muted-foreground">
@@ -123,12 +114,19 @@ function TimerPage() {
 
   async function handleStart(e: React.FormEvent) {
     e.preventDefault();
+    if (startPending.current || isPending) return;
+    if (!navigator.onLine) return toast.error("Reconnect before starting a timer.");
+    startPending.current = true;
+    setStarting(true);
     try {
       const act = await createOrFindActivity(subject);
       await startTimer({ subject: act.name, activityId: act.id });
       setSubject("");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not start timer");
+    } finally {
+      startPending.current = false;
+      setStarting(false);
     }
   }
 
@@ -165,6 +163,25 @@ function TimerPage() {
   return (
     <div className="mx-auto max-w-2xl space-y-6">
       <section className="space-y-4 rounded-xl border border-border bg-card p-5">
+        {refreshError && (
+          <div role="alert" className="text-sm text-destructive">
+            Could not refresh. Showing the last confirmed state.{" "}
+            <button type="button" className="underline" onClick={retry}>Retry</button>
+          </div>
+        )}
+        {teams.length > 1 && (
+          <label className="flex items-center gap-2 text-sm">
+            Team
+            <select
+              className="min-w-0 flex-1 rounded-md border bg-background p-2"
+              value={team?.id}
+              disabled={starting || isPending}
+              onChange={e => { selectTeam(e.target.value); setSubject(""); }}
+            >
+              {teams.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+            </select>
+          </label>
+        )}
         <div className="flex items-center justify-between gap-2">
           <div>
             <h1 className="text-xl font-semibold">
@@ -172,9 +189,10 @@ function TimerPage() {
             </h1>
             <p className="text-xs text-muted-foreground">
               State: <Badge variant="secondary">{state.status === "break" ? "On break" : state.status}</Badge>
+              {timer.runningTeamId && <span> · Started in {origin?.name ?? timer.runningTeamId}</span>}
             </p>
           </div>
-          <Button variant="outline" size="sm" onClick={() => setManualOpen(true)}>
+          <Button variant="outline" size="sm" disabled={!team} onClick={() => setManualOpen(true)}>
             Log manual
           </Button>
         </div>
@@ -215,7 +233,7 @@ function TimerPage() {
                 ))}
               </div>
             )}
-            <Button type="submit" className="w-full">
+            <Button type="submit" className="w-full" disabled={starting || isPending || !team}>
               Start focus
             </Button>
           </form>
@@ -225,7 +243,8 @@ function TimerPage() {
               <Button
                 variant="outline"
                 className="flex-1"
-                onClick={() => void breakTimer().catch((e) => toast.error(e.message))}
+                disabled={isPending}
+                onClick={() => void breakTimer().then(res => res && setSummary(res)).catch((e) => toast.error(e.message))}
               >
                 Take a break
               </Button>
@@ -233,7 +252,8 @@ function TimerPage() {
               <Button
                 variant="outline"
                 className="flex-1"
-                onClick={() => void resumeTimer().catch((e) => toast.error(e.message))}
+                disabled={isPending}
+                onClick={() => void resumeTimer().then(res => res && setSummary(res)).catch((e) => toast.error(e.message))}
               >
                 Resume
               </Button>
@@ -241,7 +261,7 @@ function TimerPage() {
             <Button
               variant="destructive"
               className="flex-1"
-              disabled={isStopping}
+              disabled={isPending}
               onClick={handleStop}
             >
               Stop & save

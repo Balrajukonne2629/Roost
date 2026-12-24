@@ -1,5 +1,7 @@
 import type { WeekDay } from "./recurrence";
 
+export type ActiveSession = Database["public"]["Functions"]["start_session"]["Returns"];
+
 export interface Database {
   public: {
     Tables: {
@@ -81,7 +83,13 @@ export interface Database {
         Update: {
           role?: "member" | "admin";
         };
-        Relationships: [];
+        Relationships: [{
+          foreignKeyName: "team_members_team_id_fkey";
+          columns: ["team_id"];
+          isOneToOne: false;
+          referencedRelation: "teams";
+          referencedColumns: ["id"];
+        }];
       };
       join_requests: {
         Row: {
@@ -575,6 +583,29 @@ export interface Database {
     };
     Views: Record<string, never>;
     Functions: {
+      get_active_session: {
+        Args: Record<string, never>;
+        Returns: ActiveSession | null;
+      };
+      heartbeat_session: {
+        Args: { p_session_id: string };
+        Returns: ActiveSession | null;
+      };
+      take_break: {
+        Args: { p_session_id: string; p_expected_seq: number };
+        Returns: ActiveSession | null;
+      };
+      resume_session: {
+        Args: { p_session_id: string; p_expected_seq: number };
+        Returns: ActiveSession | null;
+      };
+      stop_session: {
+        Args: { p_session_id: string } & (
+          | { p_expected_seq?: number; p_offline_at?: never }
+          | { p_offline_at: string; p_expected_seq?: never }
+        );
+        Returns: string;
+      };
       start_session: {
         Args: {
           p_team_id: string;

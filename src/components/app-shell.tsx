@@ -19,7 +19,7 @@ import { useEffect, type ReactNode } from "react";
 import { RoostLogo } from "@/components/roost-logo";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/use-auth";
-import { useTeam } from "@/hooks/use-team";
+import { useTeamSelection } from "@/hooks/use-team";
 import { useTimer } from "@/hooks/use-timer";
 import { useTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
@@ -47,15 +47,19 @@ const EXTRA_TITLES: Record<string, string> = {
 
 const MOBILE_NAV = NAV_ITEMS.slice(0, 5);
 
-function BackgroundTimer() {
-  const { user } = useAuth();
-  const { team } = useTeam(user?.id, user?.email);
-  useTimer(user?.id, team?.id);
+function BackgroundTimer({ userId, teamId }: { userId?: string; teamId?: string }) {
+  useTimer(userId, teamId);
   return null;
 }
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const { user, loading } = useAuth();
+  const selection = useTeamSelection(user?.id);
+  const teamId = selection.team?.id;
+  const needsTeam = ["/analytics", "/team", "/tasks", "/chat", "/calendar", "/onboarding"].includes(pathname);
+  // Close team-specific forms on a switch so a draft cannot be sent to the wrong team.
+  const resetForms = ["/team", "/tasks", "/chat", "/calendar", "/sessions"].includes(pathname);
   const { theme, toggle } = useTheme();
   const current = NAV_ITEMS.find((item) => item.to === pathname);
   const pageTitle = current?.title ?? EXTRA_TITLES[pathname] ?? "Roost";
@@ -66,7 +70,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="flex min-h-dvh flex-col bg-background text-foreground md:flex-row">
-      {pathname !== "/timer" && <BackgroundTimer />}
+      {pathname !== "/timer" && <BackgroundTimer userId={user?.id} teamId={teamId} />}
       <aside className="hidden w-56 shrink-0 flex-col border-r border-sidebar-border bg-sidebar p-3 text-sidebar-foreground md:flex">
         <div className="flex items-center gap-2 px-3 py-2 text-lg font-semibold tracking-tight">
           <RoostLogo className="size-6 shrink-0" />
@@ -100,6 +104,16 @@ export function AppShell({ children }: { children: ReactNode }) {
             <RoostLogo className="size-5 shrink-0 md:hidden" />
             <span className="truncate text-base font-semibold">{pageTitle}</span>
           </div>
+          {pathname !== "/timer" && pathname !== "/auth" && selection.teams.length > 1 && (
+            <select
+              aria-label="Active team"
+              className="ml-auto mr-2 max-w-[42%] rounded-md border bg-background px-2 py-1 text-sm"
+              value={teamId}
+              onChange={e => selection.selectTeam(e.target.value)}
+            >
+              {selection.teams.map(team => <option key={team.id} value={team.id}>{team.name}</option>)}
+            </select>
+          )}
           <Button
             variant="ghost"
             size="icon"
@@ -110,7 +124,16 @@ export function AppShell({ children }: { children: ReactNode }) {
           </Button>
         </header>
 
-        <main className="flex-1 overflow-x-hidden px-4 py-4 pb-20 md:p-6">{children}</main>
+        <main key={resetForms ? teamId : undefined} className="flex-1 overflow-x-hidden px-4 py-4 pb-20 md:p-6">
+          {needsTeam && (loading || selection.isLoading) ? (
+            <p role="status">Loading teams…</p>
+          ) : needsTeam && selection.error ? (
+            <div role="alert" className="space-y-2">
+              <p>Could not load teams. {selection.error.message}</p>
+              <Button onClick={() => void selection.refetch()}>Retry</Button>
+            </div>
+          ) : children}
+        </main>
       </div>
 
       <nav

@@ -3,11 +3,32 @@ import { describe, expect, it, vi } from "vitest";
 import { handleAuthSessionChange } from "@/hooks/use-auth";
 import {
   resetTeamCaches,
+  selectedMembership,
   shouldFetchMyInvites,
   TEAM_SCOPED_QUERY_ROOTS,
 } from "@/hooks/use-team";
 import { parseSafeHttpUrl } from "@/lib/safe-url";
 import { pendingStopMatchesOwner } from "@/lib/widget-bridge";
+
+describe("active team selection", () => {
+  const alpha = { team_id: "alpha", role: "admin" };
+  const bravo = { team_id: "bravo", role: "member" };
+
+  it("uses the role of the selected team when multiple memberships exist", () => {
+    expect(selectedMembership([alpha, bravo], "bravo")).toEqual(bravo);
+    expect(selectedMembership([alpha, bravo], "alpha")).toEqual(alpha);
+  });
+
+  it("falls back to a current membership after removal or an invalid preference", () => {
+    expect(selectedMembership([bravo], "alpha")).toEqual(bravo);
+    expect(selectedMembership([alpha, bravo], null)).toEqual(alpha);
+    expect(selectedMembership([bravo], "unknown")).toEqual(bravo);
+  });
+
+  it("cannot restore a team with a preference alone", () => {
+    expect(selectedMembership([], "alpha")).toBeNull();
+  });
+});
 
 describe("Batch 2: safe-url (#8)", () => {
   it("allows http and https URLs", () => {

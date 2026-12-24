@@ -59,40 +59,69 @@ export async function resetTeamCaches(
   ]);
 }
 
+export function selectedMembership<T extends { team_id: string }>(rows: T[], preferred: string | null) {
+  return rows.find(row => row.team_id === preferred) ?? rows[0] ?? null;
+}
+
+export function useTeamSelection(userId: string | undefined) {
+  const qc = useQueryClient();
+  const enabled = isSupabaseConfigured() && Boolean(userId);
+  const preferenceKey = ["preferred-team", userId];
+  const storageKey = "roost:preferred-team:" + userId;
+  // This device preference never supplies membership or permissions.
+  const readPreference = () => {
+    try {
+      return userId ? localStorage.getItem(storageKey) : null;
+    } catch {
+      return null;
+    }
+  };
+  const preference = useQuery({
+    queryKey: preferenceKey,
+    queryFn: readPreference,
+    initialData: readPreference,
+    staleTime: Infinity,
+  });
+  const membershipQuery = useQuery({
+    queryKey: ["membership", userId],
+    enabled,
+    retry: false,
+    networkMode: "always",
+    queryFn: async () => {
+      const { data, error } = await getSupabase()
+        .from("team_members")
+        .select("*,team:teams!inner(*)")
+        .eq("user_id", userId!)
+        .is("team.deleted_at", null)
+        .order("team_id");
+      if (error) throw error;
+      return data.sort((a, b) => a.team.name.localeCompare(b.team.name));
+    },
+  });
+  const rows = membershipQuery.data ?? [];
+  const membership = selectedMembership(rows, preference.data);
+  const selectTeam = (id: string) => {
+    if (!userId || !rows.some(row => row.team_id === id)) return;
+    qc.setQueryData(preferenceKey, id);
+    try {
+      localStorage.setItem(storageKey, id);
+    } catch {
+      // Keep the in-memory selection when browser storage is disabled.
+    }
+  };
+  return {
+    membership, team: membership?.team ?? null, teams: rows.map(row => row.team), selectTeam,
+    isLoading: membershipQuery.isLoading, isSuccess: membershipQuery.isSuccess,
+    error: membershipQuery.error, refetch: membershipQuery.refetch,
+  };
+}
+
 export function useTeam(userId: string | undefined, userEmail: string | undefined) {
   const qc = useQueryClient();
   const enabled = isSupabaseConfigured() && Boolean(userId);
   const normalizedEmail = userEmail?.trim().toLowerCase();
-
-  const membershipQuery = useQuery({
-    queryKey: ["membership", userId],
-    enabled,
-    queryFn: async () => {
-      const { data, error } = await getSupabase()
-        .from("team_members")
-        .select("*")
-        .eq("user_id", userId!)
-        .maybeSingle();
-      if (error) throw error;
-      return data;
-    },
-  });
-
-  const teamId = membershipQuery.data?.team_id;
-
-  const teamQuery = useQuery({
-    queryKey: ["team", teamId, userId],
-    enabled: enabled && Boolean(teamId),
-    queryFn: async () => {
-      const { data, error } = await getSupabase()
-        .from("teams")
-        .select("*")
-        .eq("id", teamId!)
-        .maybeSingle();
-      if (error) throw error;
-      return data;
-    },
-  });
+  const selection = useTeamSelection(userId);
+  const teamId = selection.team?.id;
 
   const membersQuery = useQuery({
     queryKey: ["team-members", teamId, userId],
@@ -110,7 +139,7 @@ export function useTeam(userId: string | undefined, userEmail: string | undefine
 
   const myPendingRequestQuery = useQuery({
     queryKey: ["my-join-request", userId],
-    enabled: enabled && !teamId,
+    enabled: enabled && selection.isSuccess && !teamId,
     queryFn: async () => {
       const { data, error } = await getSupabase()
         .from("join_requests")
@@ -127,7 +156,7 @@ export function useTeam(userId: string | undefined, userEmail: string | undefine
     queryKey: ["my-invites", userId, normalizedEmail],
     enabled: shouldFetchMyInvites({
       enabled,
-      membershipSuccess: membershipQuery.isSuccess,
+      membershipSuccess: selection.isSuccess,
       teamId,
       userEmail: normalizedEmail,
     }),
@@ -144,7 +173,7 @@ export function useTeam(userId: string | undefined, userEmail: string | undefine
     },
   });
 
-  const isAdmin = membershipQuery.data?.role === "admin";
+  const isAdmin = selection.membership?.role === "admin";
 
   const teamRequestsQuery = useQuery({
     queryKey: ["team-join-requests", teamId, userId],
@@ -312,7 +341,8 @@ export function useTeam(userId: string | undefined, userEmail: string | undefine
 
   const leaveTeam = useMutation({
     mutationFn: async () => {
-      const { error } = await getSupabase().rpc("leave_team");
+      if (!teamId) throw new Error("No active team");
+      const { error } = await getSupabase().rpc("leave_team", { p_team_id: teamId });
       if (error) throw error;
     },
     onSuccess: clearTeamAndInvalidate,
@@ -331,14 +361,14 @@ export function useTeam(userId: string | undefined, userEmail: string | undefine
   });
 
   return {
-    membership: membershipQuery.data ?? null,
-    team: teamQuery.data ?? null,
+    membership: selection.membership,
+    team: selection.team,
     members: membersQuery.data ?? [],
     isAdmin,
     myPendingRequest: myPendingRequestQuery.data ?? null,
     myInvites: myInvitesQuery.data ?? [],
     teamRequests: teamRequestsQuery.data ?? [],
-    isLoading: membershipQuery.isLoading || teamQuery.isLoading,
+    isLoading: selection.isLoading,
     createTeam: createTeam.mutateAsync,
     requestJoin: requestJoin.mutateAsync,
     cancelRequest: cancelRequest.mutateAsync,

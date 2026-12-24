@@ -7,10 +7,14 @@ export function useLiveStatus(teamId: string | undefined) {
   const qc = useQueryClient();
   const enabled = isSupabaseConfigured() && Boolean(teamId);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [subscribedTeam, setSubscribedTeam] = useState<string | null>(null);
 
   const query = useQuery({
     queryKey: ["live-status", teamId],
     enabled,
+    // Stay current while Realtime connects or is unavailable. React Query pauses
+    // polling in hidden tabs and offline, and stops when the subscription is live.
+    refetchInterval: subscribedTeam === teamId ? false : 4000,
     queryFn: async () => {
       const { data, error } = await getSupabase()
         .from("live_status")
@@ -23,6 +27,7 @@ export function useLiveStatus(teamId: string | undefined) {
 
   useEffect(() => {
     if (!enabled || !teamId) return;
+    let disposed = false;
     const channel = getSupabase()
       .channel(`live-status-${teamId}`)
       .on(
@@ -34,12 +39,14 @@ export function useLiveStatus(teamId: string | undefined) {
           filter: `team_id=eq.${teamId}`,
         },
         (payload) => {
+          if (disposed) return;
           qc.setQueryData<LiveStatusRow[]>(["live-status", teamId], (prev = []) => {
             if (payload.eventType === "DELETE") {
               const oldId = (payload.old as { user_id?: string } | null)?.user_id;
               return oldId ? prev.filter((r) => r.user_id !== oldId) : prev;
             }
             const nextRow = payload.new as LiveStatusRow;
+            if (nextRow.team_id !== teamId) return prev;
             const idx = prev.findIndex((r) => r.user_id === nextRow.user_id);
             if (idx === -1) return [...prev, nextRow];
             const copy = [...prev];
@@ -48,9 +55,16 @@ export function useLiveStatus(teamId: string | undefined) {
           });
         }
       )
-      .subscribe();
+      .subscribe(status => {
+        if (disposed) return;
+        const connected = status === "SUBSCRIBED";
+        setSubscribedTeam(connected ? teamId : null);
+        if (connected) void qc.invalidateQueries({ queryKey: ["live-status", teamId] });
+      });
 
     return () => {
+      disposed = true;
+      setSubscribedTeam(null);
       void getSupabase().removeChannel(channel);
     };
   }, [enabled, qc, teamId]);
