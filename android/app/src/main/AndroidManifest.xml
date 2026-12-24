@@ -3,7 +3,7 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <application
         android:allowBackup="true"
@@ -28,19 +28,16 @@
 
         </activity>
 
-        <receiver android:name=".widget.RoostFocusWidget" android:exported="true">
+        <receiver android:name=".widget.RoostFocusWidget" android:exported="false">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="com.roost.academic.widget.ACTION_PRIMARY" />
-                <action android:name="com.roost.academic.widget.ACTION_STOP" />
-                <action android:name="com.roost.academic.widget.ACTION_CHIP" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/roost_focus_widget_info" />
         </receiver>
 
-        <receiver android:name=".widget.RoostCurrentSessionWidget" android:exported="true">
+        <receiver android:name=".widget.RoostCurrentSessionWidget" android:exported="false">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
@@ -49,7 +46,7 @@
                 android:resource="@xml/roost_current_session_widget_info" />
         </receiver>
 
-        <receiver android:name=".widget.RoostTodayWidget" android:exported="true">
+        <receiver android:name=".widget.RoostTodayWidget" android:exported="false">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
@@ -58,7 +55,7 @@
                 android:resource="@xml/roost_today_widget_info" />
         </receiver>
 
-        <receiver android:name=".widget.RoostBreakdownWidget" android:exported="true">
+        <receiver android:name=".widget.RoostBreakdownWidget" android:exported="false">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
@@ -67,13 +64,8 @@
                 android:resource="@xml/roost_breakdown_widget_info" />
         </receiver>
 
-        <receiver android:name=".widget.RoostWidgetTickReceiver" android:exported="false">
-            <intent-filter>
-                <action android:name="com.roost.academic.widget.ACTION_MINUTE_TICK" />
-            </intent-filter>
-        </receiver>
 
-        <receiver android:name=".widget.RoostWidgetBootReceiver" android:exported="true">
+        <receiver android:name=".widget.RoostWidgetBootReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />

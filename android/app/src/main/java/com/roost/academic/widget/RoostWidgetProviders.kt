@@ -6,178 +6,110 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.util.Log
+import android.net.Uri
+import android.os.SystemClock
 import android.widget.RemoteViews
 import com.roost.academic.MainActivity
 import com.roost.academic.R
+import java.time.Instant
+import java.time.LocalDate
+import org.json.JSONObject
 
-object RoostWidgetUpdater {
-    private const val TAG = "RoostWidgetUpdater"
-    const val ACTION_PRIMARY = "com.roost.academic.widget.ACTION_PRIMARY"
-    const val ACTION_STOP = "com.roost.academic.widget.ACTION_STOP"
-    const val ACTION_CHIP = "com.roost.academic.widget.ACTION_CHIP"
-    const val EXTRA_SUBJECT = "extra_subject"
+internal fun RoostWidgetStore.target() =
+    "roost://timer/$user/${state.optString("team")}/${active?.optString("session_id")}/${active?.optInt("seq")}"
 
-    private fun openAppIntent(context: Context): PendingIntent {
-        val intent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+internal object RoostWidgetUpdater {
+    fun updateAll(context: Context) = synchronized(RoostWidgetStore.lock) {
+        val manager = AppWidgetManager.getInstance(context)
+        val user = NativeSession.owner(context).current?.user
+        val store = user?.let { RoostWidgetStore(context, it) }
+        val row = store?.active
+        val subject = row?.optString("subject") ?: store?.state?.optString("subject", "Focus") ?: "Focus"
+        val now = System.currentTimeMillis()
+        val paused = row?.optString("state") == "break"
+        val elapsed = if (row == null) 0L else {
+            val end = if (paused) Instant.parse(row.getString("state_since")).toEpochMilli() else now
+            val breaks = row.getString("breaks").split(":")
+            val duration = (breaks[0].toLong() * 3600 + breaks[1].toLong() * 60 + breaks[2].toDouble()) * 1000
+            (end - Instant.parse(row.getString("started_at")).toEpochMilli() - duration.toLong())
+                .coerceIn(0, 21600000)
         }
-        return PendingIntent.getActivity(
-            context,
-            100,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-    }
-
-    private fun actionIntent(context: Context, action: String, reqCode: Int, subject: String? = null): PendingIntent {
-        val intent = Intent(context, RoostFocusWidget::class.java).apply {
-            this.action = action
-            if (subject != null) putExtra(EXTRA_SUBJECT, subject)
+        val message = when {
+            store == null -> "Sign in required"
+            store.pending != null -> store.state.optString("message")
+            store.state.optString("team").isBlank() -> "Select a team in Roost"
+            store.state.optString("message").isNotBlank() -> store.state.optString("message")
+            RoostWidgetStore.legacy(context, store.user) -> "Old timer unsynced - review"
+            paused -> "On break"
+            else -> ""
         }
-        return PendingIntent.getBroadcast(
-            context,
-            reqCode,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-    }
-
-    fun updateAll(context: Context) {
-        try {
-            val mgr = AppWidgetManager.getInstance(context)
-            val nowMs = System.currentTimeMillis()
-            var snap = RoostWidgetStore.read(context)
-            if (snap.status == "break" && WidgetBreak(snap.activeBreakStartMs, nowMs).expired) {
-                RoostWidgetStore.stopFromWidget(context, nowMs)
-                snap = RoostWidgetStore.read(context)
-            }
-            val focusSec = RoostWidgetStore.computeFocusSeconds(snap, nowMs)
-            val openPi = openAppIntent(context)
-
-            // 1. Focus Widget
-            val focusIds = mgr.getAppWidgetIds(ComponentName(context, RoostFocusWidget::class.java))
-            for (id in focusIds) {
-                val views = RemoteViews(context.packageName, R.layout.widget_focus)
-                val displaySubj = if (snap.status == "idle") snap.selectedIdleSubject else snap.runningSubject
-                views.setTextViewText(R.id.focus_subject, displaySubj)
-                views.setTextViewText(
-                    R.id.focus_elapsed,
-                    when (snap.status) {
-                        "idle" -> "Idle"
-                        "break" -> "On break"
-                        else -> RoostWidgetStore.formatDurationShort(focusSec)
-                    }
-                )
-                views.setTextViewText(
-                    R.id.btn_primary,
-                    when (snap.status) {
-                        "running" -> "Take a break"
-                        "break" -> "Resume"
-                        else -> "Start"
-                    }
-                )
-                views.setOnClickPendingIntent(R.id.btn_primary, actionIntent(context, ACTION_PRIMARY, 201))
-                views.setOnClickPendingIntent(R.id.btn_stop, actionIntent(context, ACTION_STOP, 202))
-                views.setOnClickPendingIntent(R.id.widget_root, openPi)
-
-                val chipIds = listOf(R.id.chip_1, R.id.chip_2, R.id.chip_3)
-                chipIds.forEachIndexed { idx, viewId ->
-                    val label = snap.subjects.getOrElse(idx) { "Focus" }
-                    views.setTextViewText(viewId, label)
-                    views.setOnClickPendingIntent(viewId, actionIntent(context, ACTION_CHIP, 300 + idx, label))
-                }
-                mgr.updateAppWidget(id, views)
-            }
-
-            // 2. Current Session Widget
-            val csIds = mgr.getAppWidgetIds(ComponentName(context, RoostCurrentSessionWidget::class.java))
-            for (id in csIds) {
-                val views = RemoteViews(context.packageName, R.layout.widget_current_session)
-                views.setTextViewText(R.id.cs_subject, if (snap.status == "idle") "Idle" else snap.runningSubject)
-                views.setTextViewText(
-                    R.id.cs_status,
-                    if (snap.status == "idle") "No active session"
-                    else "${snap.status} · ${RoostWidgetStore.formatDurationShort(focusSec)}"
-                )
-                views.setOnClickPendingIntent(R.id.widget_root, openPi)
-                mgr.updateAppWidget(id, views)
-            }
-
-            // 3. Today Summary Widget
-            val todayIds = mgr.getAppWidgetIds(ComponentName(context, RoostTodayWidget::class.java))
-            for (id in todayIds) {
-                val views = RemoteViews(context.packageName, R.layout.widget_today)
-                val totalWithLive = snap.todayFocusSec + focusSec
-                views.setTextViewText(R.id.today_total, RoostWidgetStore.formatDurationShort(totalWithLive))
-                views.setOnClickPendingIntent(R.id.widget_root, openPi)
-                mgr.updateAppWidget(id, views)
-            }
-
-            // 4. Breakdown Widget
-            val bdIds = mgr.getAppWidgetIds(ComponentName(context, RoostBreakdownWidget::class.java))
-            for (id in bdIds) {
-                val views = RemoteViews(context.packageName, R.layout.widget_breakdown)
-                val lines = snap.breakdown.entries
-                    .sortedByDescending { it.value }
-                    .take(4)
-                    .joinToString("\n") { "${it.key}: ${RoostWidgetStore.formatDurationShort(it.value)}" }
-                views.setTextViewText(R.id.breakdown_body, lines.ifEmpty { "No sessions today" })
-                views.setOnClickPendingIntent(R.id.widget_root, openPi)
-                mgr.updateAppWidget(id, views)
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to update widgets", e)
+        val open = PendingIntent.getActivity(context, 100, Intent(context, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE)
+        fun action(name: String): PendingIntent {
+            if (store == null || store.state.optString("team").isBlank()) return open
+            val intent = Intent(context, RoostFocusWidget::class.java)
+                .setAction(name).setData(Uri.parse(store.target()))
+            return PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_IMMUTABLE)
+        }
+        fun render(provider: Class<*>, layout: Int, fill: RemoteViews.() -> Unit) {
+            val ids = manager.getAppWidgetIds(ComponentName(context, provider))
+            if (ids.isEmpty()) return
+            val views = RemoteViews(context.packageName, layout)
+            views.setOnClickPendingIntent(R.id.widget_root, open)
+            views.fill()
+            manager.updateAppWidget(ids, views)
+        }
+        render(RoostFocusWidget::class.java, R.layout.widget_focus) {
+            setTextViewText(R.id.focus_subject, subject)
+            setTextViewText(R.id.focus_message, message)
+            setChronometer(R.id.focus_elapsed, SystemClock.elapsedRealtime() - elapsed, null,
+                row != null && !paused && elapsed < 21600000)
+            setOnClickPendingIntent(R.id.focus_subject, action("SUBJECT"))
+            setOnClickPendingIntent(R.id.btn_primary, action("START"))
+            setOnClickPendingIntent(R.id.btn_stop, action("STOP"))
+            setBoolean(R.id.btn_primary, "setEnabled", row == null && store?.pending == null)
+            setBoolean(R.id.btn_stop, "setEnabled", row != null && store?.pending == null)
+        }
+        fun duration(seconds: Long) = when {
+            seconds < 60 -> seconds.toString() + "s"
+            seconds < 3600 -> (seconds / 60).toString() + "m"
+            else -> (seconds / 3600).toString() + "h " + seconds / 60 % 60 + "m"
+        }
+        // Existing summary widgets only read owner-matched snapshots.
+        val legacy = context.getSharedPreferences("roost_widget_store", Context.MODE_PRIVATE)
+        val sameDay = user != null && legacy.getString("owner_user_id", "") == user &&
+            legacy.getString("today_date", "") == LocalDate.now().toString()
+        render(RoostCurrentSessionWidget::class.java, R.layout.widget_current_session) {
+            setTextViewText(R.id.cs_subject, if (row == null) "Idle" else subject)
+            setTextViewText(R.id.cs_status, message.ifEmpty { row?.let { it.optString("state") + " - " + duration(elapsed / 1000) } ?: "Idle" })
+        }
+        render(RoostTodayWidget::class.java, R.layout.widget_today) {
+            val saved = if (sameDay) legacy.getLong("today_focus_sec", 0) else 0L
+            setTextViewText(R.id.today_total, if (user == null) "Sign in" else duration(saved + elapsed / 1000))
+        }
+        render(RoostBreakdownWidget::class.java, R.layout.widget_breakdown) {
+            val totals = if (sameDay) runCatching {
+                JSONObject(legacy.getString("breakdown_json", "{}")!!)
+            }.getOrNull() else null
+            val lines = totals?.keys()?.asSequence()?.sortedByDescending { totals.optLong(it) }
+                ?.take(4)?.joinToString("\n") { it + " - " + duration(totals.optLong(it)) }
+            setTextViewText(R.id.breakdown_body, lines?.ifEmpty { "Open Roost" } ?: "Open Roost")
         }
     }
 }
 
-class RoostFocusWidget : AppWidgetProvider() {
-    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
-        RoostWidgetUpdater.updateAll(context)
-    }
+open class SnapshotWidget : AppWidgetProvider() {
+    override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) =
+        WidgetSync.restore(context)
+}
 
+class RoostFocusWidget : SnapshotWidget() {
     override fun onReceive(context: Context, intent: Intent) {
-        super.onReceive(context, intent)
-        when (intent.action) {
-            RoostWidgetUpdater.ACTION_PRIMARY -> {
-                val snap = RoostWidgetStore.read(context)
-                when (snap.status) {
-                    "idle" -> RoostWidgetStore.startFromWidget(context)
-                    "running" -> RoostWidgetStore.takeBreak(context)
-                    "break" -> RoostWidgetStore.resume(context)
-                }
-                RoostWidgetUpdater.updateAll(context)
-                RoostWidgetScheduler.scheduleNextTickIfActive(context)
-            }
-            RoostWidgetUpdater.ACTION_STOP -> {
-                RoostWidgetStore.stopFromWidget(context)
-                RoostWidgetUpdater.updateAll(context)
-                RoostWidgetScheduler.scheduleNextTickIfActive(context)
-            }
-            RoostWidgetUpdater.ACTION_CHIP -> {
-                val subj = intent.getStringExtra(RoostWidgetUpdater.EXTRA_SUBJECT)
-                RoostWidgetStore.selectIdleSubject(context, subj ?: "Focus")
-                RoostWidgetUpdater.updateAll(context)
-            }
-        }
+        if (intent.action in listOf("START", "STOP", "SUBJECT")) WidgetSync.tap(context, intent)
+        else super.onReceive(context, intent)
     }
 }
 
-class RoostCurrentSessionWidget : AppWidgetProvider() {
-    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
-        RoostWidgetUpdater.updateAll(context)
-    }
-}
-
-class RoostTodayWidget : AppWidgetProvider() {
-    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
-        RoostWidgetUpdater.updateAll(context)
-    }
-}
-
-class RoostBreakdownWidget : AppWidgetProvider() {
-    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
-        RoostWidgetUpdater.updateAll(context)
-    }
-}
+class RoostCurrentSessionWidget : SnapshotWidget()
+class RoostTodayWidget : SnapshotWidget()
+class RoostBreakdownWidget : SnapshotWidget()

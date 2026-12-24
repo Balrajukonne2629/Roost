@@ -3,7 +3,7 @@ import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { clearSignedUrlCache } from "@/hooks/use-team-profiles";
 import { validatePassword } from "@/lib/password-flow";
-import { getSupabase, isSupabaseConfigured, setAuthPersistenceMode } from "@/lib/supabase";
+import { getAuth, isSupabaseConfigured, setAuthPersistenceMode } from "@/lib/supabase";
 
 let lastAuthUserId: string | null = null;
 
@@ -24,14 +24,14 @@ export function handleAuthSessionChange(
 export function useAuth() {
   const configured = isSupabaseConfigured();
   const queryClient = useQueryClient();
-  const [session, setSession] = useState<Session | null>(null);
+  const [session, setSession] = useState<Pick<Session, "access_token" | "expires_at" | "user"> | null>(null);
   const [loading, setLoading] = useState(configured);
 
   useEffect(() => {
     if (!configured) return;
     let active = true;
-    const supabase = getSupabase();
-    void supabase.auth
+    const auth = getAuth();
+    void auth
       .getSession()
       .then(({ data }) => {
         if (!active) return;
@@ -53,7 +53,7 @@ export function useAuth() {
       });
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((event, next) => {
+    } = auth.onAuthStateChange((event, next) => {
       const nextUserId = next?.user?.id ?? null;
       lastAuthUserId = handleAuthSessionChange(event, lastAuthUserId, nextUserId, queryClient);
       setSession(next);
@@ -67,7 +67,7 @@ export function useAuth() {
 
   async function signIn(email: string, password: string, rememberMe: boolean) {
     setAuthPersistenceMode(rememberMe);
-    const { data, error } = await getSupabase().auth.signInWithPassword({ email, password });
+    const { data, error } = await getAuth().signInWithPassword({ email, password });
     if (error) throw error;
     return data;
   }
@@ -81,7 +81,7 @@ export function useAuth() {
     const pwErr = validatePassword(password);
     if (pwErr) throw new Error(pwErr);
     setAuthPersistenceMode(true);
-    const { data, error } = await getSupabase().auth.signUp({
+    const { data, error } = await getAuth().signUp({
       email,
       password,
       options: { data: { full_name: fullName.trim() }, captchaToken },
@@ -91,7 +91,7 @@ export function useAuth() {
   }
 
   async function verifySignupOtp(email: string, token: string) {
-    const { data, error } = await getSupabase().auth.verifyOtp({
+    const { data, error } = await getAuth().verifyOtp({
       email,
       token: token.trim(),
       type: "signup",
@@ -101,7 +101,7 @@ export function useAuth() {
   }
 
   async function resendSignupOtp(email: string, captchaToken?: string) {
-    const { error } = await getSupabase().auth.resend({
+    const { error } = await getAuth().resend({
       type: "signup",
       email,
       options: { captchaToken },
@@ -110,12 +110,12 @@ export function useAuth() {
   }
 
   async function resetPassword(email: string, captchaToken?: string) {
-    const { error } = await getSupabase().auth.resetPasswordForEmail(email, { captchaToken });
+    const { error } = await getAuth().resetPasswordForEmail(email, { captchaToken });
     if (error) throw error;
   }
 
   async function verifyRecoveryOtp(email: string, token: string) {
-    const { data, error } = await getSupabase().auth.verifyOtp({
+    const { data, error } = await getAuth().verifyOtp({
       email,
       token: token.trim(),
       type: "recovery",
@@ -127,14 +127,14 @@ export function useAuth() {
   async function completePasswordReset(newPassword: string) {
     const pwErr = validatePassword(newPassword);
     if (pwErr) throw new Error(pwErr);
-    const supabase = getSupabase();
-    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    const auth = getAuth();
+    const { error } = await auth.updateUser({ password: newPassword });
     if (error) throw error;
-    await supabase.auth.signOut({ scope: "others" });
+    await auth.signOut({ scope: "others" });
   }
 
   async function signOut() {
-    const { error } = await getSupabase().auth.signOut();
+    const { error } = await getAuth().signOut();
     if (error) throw error;
     lastAuthUserId = handleAuthSessionChange("SIGNED_OUT", lastAuthUserId, null, queryClient);
   }
@@ -145,14 +145,14 @@ export function useAuth() {
     const email = session?.user?.email;
     if (!email) throw new Error("Not signed in");
 
-    const supabase = getSupabase();
-    const { error: checkErr } = await supabase.auth.signInWithPassword({
+    const auth = getAuth();
+    const { error: checkErr } = await auth.signInWithPassword({
       email,
       password: oldPassword,
     });
     if (checkErr) throw new Error("Old password incorrect");
 
-    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    const { error } = await auth.updateUser({ password: newPassword });
     if (error) throw error;
   }
 

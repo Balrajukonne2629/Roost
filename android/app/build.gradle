@@ -14,6 +14,9 @@ android {
     namespace = "com.roost.academic"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
+        def spikeKey = System.getenv("ROOST_LOCAL_ANON_KEY") ?: ""
+        if (!(spikeKey ==~ /[A-Za-z0-9_.-]*/)) throw new GradleException("Invalid local public key")
+        buildConfigField "String", "SPIKE_KEY", groovy.json.JsonOutput.toJson(spikeKey)
         buildConfigField "long", "BREAK_LIMIT_MS", timerLimits.BREAK_LIMIT_MS.toString() + "L"
         applicationId "com.roost.academic"
         minSdkVersion rootProject.ext.minSdkVersion
@@ -35,6 +38,7 @@ android {
 }
 
 dependencies {
+    implementation "androidx.work:work-runtime:2.10.0"
     implementation fileTree(include: ['*.jar'], dir: 'libs')
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"

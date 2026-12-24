@@ -1,5 +1,5 @@
 import { Capacitor, registerPlugin } from "@capacitor/core";
-import type { TimerState } from "./timer-machine";
+import type { ActiveSession } from "./database.types";
 
 export interface WidgetPendingStop {
   id: string;
@@ -31,70 +31,16 @@ export function pendingStopMatchesOwner(
 }
 
 interface RoostWidgetNative {
-  syncState(options: {
-    status: string;
-    sessionId: string;
-    startedAtMs: number;
-    accumulatedBreakMs: number;
-    activeBreakStartMs: number;
-    breakCount: number;
-    runningSubject: string;
-    subjects: string[];
-    todayFocusSec: number;
-    userId: string;
-    teamId: string;
-  }): Promise<void>;
-  drainPendingStops(): Promise<{ items: WidgetPendingStop[] }>;
-  ackPendingStop(options: { id: string }): Promise<void>;
+  syncState(options: WidgetOwner & { active: ActiveSession | null; observedAt: number }): Promise<void>;
 }
 
 const RoostWidget = registerPlugin<RoostWidgetNative>("RoostWidget");
 
-export async function syncWidgetState(
-  state: TimerState,
-  subjects: string[],
-  todayFocusSec: number,
-  owner: WidgetOwner
-): Promise<void> {
-  if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== "android") return;
+export async function syncWidgetState(active: ActiveSession | null, owner: WidgetOwner, observedAt: number) {
+  if (Capacitor.getPlatform() !== "android") return;
   try {
-    await RoostWidget.syncState({
-      status: state.status,
-      sessionId: state.sessionId ?? "",
-      startedAtMs: state.startedAtMs,
-      accumulatedBreakMs: state.accumulatedBreakSec * 1000,
-      activeBreakStartMs: state.activeBreakStartMs,
-      breakCount: state.breakCount,
-      runningSubject: state.subject || "Focus",
-      subjects,
-      todayFocusSec,
-      userId: owner.userId,
-      teamId: owner.teamId,
-    });
-  } catch (err) {
-    console.error("Widget syncState failed:", err);
+    await RoostWidget.syncState({ ...owner, active, observedAt });
+  } catch {
+    console.error("Widget snapshot unavailable");
   }
-}
-
-export async function drainWidgetPendingStops(
-  saveStop: (item: WidgetPendingStop) => Promise<void>,
-  owner: WidgetOwner
-): Promise<number> {
-  if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== "android") return 0;
-  let saved = 0;
-  try {
-    const { items } = await RoostWidget.drainPendingStops();
-    for (const item of items ?? []) {
-      if (!pendingStopMatchesOwner(item, owner)) {
-        console.warn("Skipping widget pending stop belonging to a different or unknown owner:", item.id);
-        continue;
-      }
-      await saveStop(item);
-      await RoostWidget.ackPendingStop({ id: item.id });
-      saved++;
-    }
-  } catch (err) {
-    console.error("Widget pending stops drain failed:", err);
-  }
-  return saved;
 }

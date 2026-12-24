@@ -1,12 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import type { ActiveSession } from "@/lib/database.types";
-import type { DbLiveState } from "@/lib/live-status";
-import { MAX_FOCUS_SECONDS, generateDeterministicSessionId } from "@/lib/session-lifecycle";
+import { generateDeterministicSessionId } from "@/lib/session-lifecycle";
 import { getSupabase, isSupabaseConfigured } from "@/lib/supabase";
-import { breakDeadline } from "@/lib/timer-machine";
 import { changeTimer, readTimer, savedSummary, timerDeadline, timerState, type TimerCommand } from "@/lib/server-timer";
-import { drainWidgetPendingStops, syncWidgetState } from "@/lib/widget-bridge";
+import { syncWidgetState } from "@/lib/widget-bridge";
 
 export type SessionSummary = Awaited<ReturnType<typeof savedSummary>>;
 
@@ -97,73 +95,10 @@ export function useTimer(userId: string | undefined, teamId: string | undefined)
     return send({ action, observed: active });
   };
 
-  // Legacy widget queue only. App actions never write presence or summaries directly.
-  const writeLiveStatus = useCallback(
-    async (
-      state: DbLiveState,
-      activityId: string | null,
-      activityName: string | null,
-      stateSinceIso?: string
-    ) => {
-      if (!userId || !teamId) return;
-      await getSupabase()
-        .from("live_status")
-        .upsert(
-          {
-            user_id: userId,
-            team_id: teamId,
-            state,
-            activity_id: activityId,
-            activity_name: activityName,
-            ...(stateSinceIso ? { state_since: stateSinceIso } : {}),
-          },
-          { onConflict: "user_id" }
-        );
-    },
-    [teamId, userId]
-  );
-
   useEffect(() => {
-    if (!enabled || !userId || !teamId) return;
-    const owner = { userId, teamId };
-    const drain = () =>
-      drainWidgetPendingStops(async (item) => {
-        const { error } = await getSupabase()
-          .from("study_sessions")
-          .upsert(
-            {
-              id: item.id,
-              user_id: userId,
-              team_id: teamId,
-              subject: item.subject || "Focus",
-              started_at: new Date(item.started_at_ms).toISOString(),
-              ended_at: new Date(item.ended_at_ms).toISOString(),
-              focus_seconds: Math.min(MAX_FOCUS_SECONDS, Math.max(1, item.focus_seconds)),
-              break_seconds: Math.max(0, item.break_seconds),
-              break_count: Math.max(0, item.break_count),
-            },
-            { onConflict: "id", ignoreDuplicates: true }
-          );
-        if (error) throw error;
-      }, owner).then((count) => {
-        if (count > 0) {
-          void writeLiveStatus("idle", null, null, new Date().toISOString());
-          void qc.invalidateQueries({ queryKey: ["study-sessions", userId] });
-        }
-      });
-    const foreground = () => {
-      if (document.visibilityState === "visible") void drain();
-    };
-    void drain();
-    document.addEventListener("visibilitychange", foreground);
-    return () => document.removeEventListener("visibilitychange", foreground);
-  }, [enabled, qc, teamId, userId, writeLiveStatus]);
-
-  useEffect(() => {
-    if (!enabled || !userId || !teamId || !timer.isSuccess || (active && active.team_id !== teamId) || Date.now() >= breakDeadline(myState))
-      return;
-    void syncWidgetState(myState, ["Focus", "DBMS", "OS"], 0, { userId, teamId });
-  }, [active, enabled, timer.isSuccess, myState, teamId, userId]);
+    if (!enabled || !userId || !teamId || !timer.isSuccess) return;
+    void syncWidgetState(active ?? null, { userId, teamId }, timer.dataUpdatedAt);
+  }, [active, enabled, timer.isSuccess, timer.dataUpdatedAt, teamId, userId]);
 
   return {
     state: myState,
