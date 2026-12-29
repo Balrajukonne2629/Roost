@@ -22,6 +22,16 @@ class StudyTimerTest {
         assertEquals("6:00:00", TimerCommand.fixedClock(true, false, 21600000L))
     }
 
+    @Test fun staleTransitionsReadBackWithoutBecomingStarts() {
+        for (action in Action.entries) {
+            val command = stop.copy(action = action)
+            for (code in listOf("42501", "22023"))
+                assertEquals(action == Action.BREAK || action == Action.RESUME, command.reconcileTransition(code))
+            assertFalse(command.reconcileTransition("40001"))
+        }
+        assertNull(TimerCommand.accept(true, true, true, false))
+    }
+
     @Test fun transitionsRequireMatchingServerState() {
         assertEquals(Action.BREAK, TimerCommand.transition("BREAK", "studying"))
         assertEquals(Action.RESUME, TimerCommand.transition("RESUME", "break"))

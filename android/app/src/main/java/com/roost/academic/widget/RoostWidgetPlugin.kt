@@ -112,9 +112,14 @@ class RoostWidgetPlugin : Plugin() {
             }
             if (store.local) return call.resolve()
             store.state.put("team", team)
-            if (store.pending == null &&
-                (call.getLong("observedAt") ?: 0L) >= store.state.optLong("confirmedAt")) {
-                store.state.put("active", row)
+            val observedAt = call.getLong("observedAt") ?: return call.reject("Missing observation time")
+            val pending = store.pending
+            if (row == null && pending?.isTransition == true && observedAt >= pending.at) {
+                store.confirmStop(pending.session)
+            } else if (pending == null && observedAt >= store.state.optLong("confirmedAt")) {
+                // A web stop must also invalidate late snapshots of this widget session.
+                if (row == null) store.active?.let { store.state.put("lastStopped", it.getString("session_id")) }
+                store.state.put("active", row).put("confirmedAt", observedAt)
                 store.save("")
             } else store.save(store.state.optString("message"))
         }

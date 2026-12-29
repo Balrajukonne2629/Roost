@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ActiveSession } from "../database.types";
 import { TimerServiceUnavailable, changeTimer, readTimer, savedSummary, timerDeadline, timerState, type TimerCommand } from "../server-timer";
 import { computeTimerSnapshot } from "../timer-machine";
+import { formatFocusMinutes } from "../../components/timer-duration";
 
 const user = "owner";
 const start = Date.UTC(2026, 1, 20, 10);
@@ -24,6 +25,10 @@ function fixture() {
 }
 
 describe("server timer", () => {
+  it("distinguishes sub-minute sessions from zero and whole minutes", () => {
+    expect([0, 1, 59, 60, 90].map(formatFocusMinutes)).toEqual(["0m", "<1m", "<1m", "1m", "2m"]);
+  });
+
   it("starts with a stable ID and retries without supplying a device timestamp", async () => {
     const { client, rpc } = fixture();
     rpc.mockResolvedValue({ data: running });

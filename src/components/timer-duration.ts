@@ -1,3 +1,7 @@
+export function formatFocusMinutes(seconds: number): string {
+  return seconds > 0 && seconds < 60 ? "<1m" : `${Math.round(seconds / 60)}m`;
+}
+
 export function formatDuration(sec: number): string {
   const h = Math.floor(sec / 3600);
   const m = Math.floor((sec % 3600) / 60);

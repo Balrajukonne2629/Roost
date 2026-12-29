@@ -19,7 +19,7 @@ internal object WidgetSync {
         RoostWidgetUpdater.updateAll(context)
     }
 
-    fun tap(context: Context, intent: Intent) {
+    fun tap(context: Context, intent: Intent, receiver: BroadcastReceiver) {
         val user = NativeSession.owner(context).current?.user ?: return restore(context)
         synchronized(RoostWidgetStore.lock) {
             val store = RoostWidgetStore(context, user)
@@ -48,7 +48,7 @@ internal object WidgetSync {
                         row?.getInt("seq") ?: 0, System.currentTimeMillis())
                     if (action == Action.LOCAL_START || store.local) store.changeLocal(command)
                     else store.queue(command)
-                    store.pending?.let { schedule(context, it) }
+                    store.pending?.let { WidgetJobService.enqueue(context, user, it, receiver) }
                 }
             }
         }
@@ -134,12 +134,20 @@ internal class TimerWorker(private val ctx: Context, private val inputData: Pers
                     }
                 }
             }
+            var staleTransition = false
             val result = try {
                 try {
                     LocalApi.request("/rest/v1/rpc/$rpc", if (reconcile) JSONObject() else args, token)
                 } catch (e: ApiFailure) {
-                    if (!reconcile || e.code != "PGRST202") throw e
-                    LocalApi.request("/rest/v1/rpc/heartbeat_session", args, token)
+                    when {
+                        command.reconcileTransition(e.code) -> {
+                            staleTransition = true
+                            LocalApi.request("/rest/v1/rpc/get_active_session", JSONObject(), token)
+                        }
+                        reconcile && e.code == "PGRST202" ->
+                            LocalApi.request("/rest/v1/rpc/heartbeat_session", args, token)
+                        else -> throw e
+                    }
                 }
             } catch (e: ApiFailure) {
                 if (e.status != 401) throw e
@@ -150,6 +158,12 @@ internal class TimerWorker(private val ctx: Context, private val inputData: Pers
                 val row = if (result.isBlank() || result.trim() == "null") null
                     else JSONObject(result).takeUnless { it.isNull("session_id") }
                 if (row != null && row.getString("user_id") != user) { conflict(); return JobOutcome.DONE }
+                if (staleTransition) {
+                    update { if (row == null) it.confirmStop(command.session) else it.complete(row) }
+                    if (row == null) DailyWidgets.refresh(ctx)
+                    Log.i("StudyTimer", "Stale transition reconciled, idle=${row == null}")
+                    return JobOutcome.DONE
+                }
                 val matched = row?.optString("session_id") == command.session &&
                     row.optString("team_id") == command.team
                 if (!start) {

@@ -185,7 +185,7 @@ open class SnapshotWidget : AppWidgetProvider() {
 
 class RoostFocusWidget : SnapshotWidget() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action in listOf("START", "BREAK", "RESUME", "STOP", "SUBJECT")) WidgetSync.tap(context, intent)
+        if (intent.action in listOf("START", "BREAK", "RESUME", "STOP", "SUBJECT")) WidgetSync.tap(context, intent, this)
         else super.onReceive(context, intent)
     }
 }

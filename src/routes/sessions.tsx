@@ -1,4 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { formatFocusMinutes } from "@/components/timer-duration";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -86,7 +87,7 @@ function SessionsPage() {
                 <div>
                   <div className="font-medium">{s.subject}</div>
                   <div className="text-xs text-muted-foreground">
-                    {Math.round(s.focus_seconds / 60)}m focus · {new Date(s.started_at).toLocaleString()}
+                    {formatFocusMinutes(s.focus_seconds)} focus · {new Date(s.started_at).toLocaleString()}
                     {s.edited_at ? " · edited" : ""}
                   </div>
                   {s.notes && <p className="mt-1 text-xs text-muted-foreground">{s.notes}</p>}

@@ -10,6 +10,9 @@ internal data class TimerCommand(
     val isStop get() = action == Action.STOP || action == Action.OFFLINE_STOP || action == Action.SAVE_LOCAL
     val offlineAt get() = if (action == Action.OFFLINE_STOP) java.time.Instant.ofEpochMilli(at).toString() else null
 
+    val isTransition get() = action == Action.BREAK || action == Action.RESUME
+    fun reconcileTransition(code: String) = isTransition && (code == "42501" || code == "22023")
+
     fun attempt(user: String?, now: Long, online: Boolean, sent: Boolean): Attempt = when {
         user != owner -> Attempt.WAIT_FOR_LOGIN
         action == Action.START && (sent || !online || now !in at..(at + 15000)) -> Attempt.RECONCILE

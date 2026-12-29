@@ -1,4 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { App } from "@capacitor/app";
+import { Capacitor } from "@capacitor/core";
 import { useEffect, useMemo, useRef } from "react";
 import type { ActiveSession } from "@/lib/database.types";
 import { generateDeterministicSessionId } from "@/lib/session-lifecycle";
@@ -34,13 +36,19 @@ export function useTimer(userId: string | undefined, teamId: string | undefined)
     refetchOnMount: "always",
     refetchOnWindowFocus: "always",
     refetchOnReconnect: "always",
-    refetchInterval: query => query.state.data ? 120_000 : false,
+    refetchInterval: 120_000,
+    refetchIntervalInBackground: false,
     queryFn: async () => {
       const previous = qc.getQueryData<ActiveSession | null>(key);
       const active = await readTimer(getSupabase(), userId!, previous?.session_id).catch(async error => {
         if (previous && await widgetStopped(userId!, previous.session_id)) return null;
         throw error;
       });
+      // An offline launch can leave the team query failed even after the timer reconnects.
+      const membership = ["membership", userId];
+      if (qc.getQueryState(membership)?.status === "error") {
+        void qc.refetchQueries({ queryKey: membership, exact: true, type: "active" });
+      }
       if (previous && previous.session_id !== active?.session_id) {
         refreshDailyWidgets();
         void qc.invalidateQueries({ queryKey: ["study-sessions", userId] });
@@ -57,12 +65,27 @@ export function useTimer(userId: string | undefined, teamId: string | undefined)
   const refresh = timer.refetch;
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || !userId) return;
+    let disposed = false;
     const reload = () => {
       void refreshLocal().then(({ data }) => {
-        if (!data?.offline && !data?.local && !data?.pendingStop) void refresh({ cancelRefetch: false });
+        if (!disposed && data && !data.offline && !data.local && !data.pendingStop) void refresh();
       });
     };
+    // Events only invalidate the snapshot. Always read through the owner's RPC.
+    const client = getSupabase();
+    const channel = client.channel(`active-session-${userId}`)
+      .on("postgres_changes", {
+        event: "*", schema: "public", table: "active_sessions", filter: `user_id=eq.${userId}`,
+      }, event => {
+        // DELETE can be delivered without the server-side filter. user_id is the primary key.
+        const row = event.eventType === "DELETE" ? event.old : event.new;
+        if (!disposed && row.user_id === userId) reload();
+      })
+      .subscribe(state => {
+        if (!disposed && state === "SUBSCRIBED") reload();
+      });
+    const resume = Capacitor.isNativePlatform() ? App.addListener("resume", reload) : null;
     const onVisible = () => { if (!document.hidden) reload(); };
     document.addEventListener("visibilitychange", onVisible);
     window.addEventListener("offline", reload);
@@ -70,13 +93,16 @@ export function useTimer(userId: string | undefined, teamId: string | undefined)
     window.addEventListener("focus", reload);
     window.addEventListener("pageshow", reload);
     return () => {
+      disposed = true;
+      void client.removeChannel(channel);
+      void resume?.then(handle => handle.remove());
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("offline", reload);
       window.removeEventListener("online", reload);
       window.removeEventListener("focus", reload);
       window.removeEventListener("pageshow", reload);
     };
-  }, [enabled, refresh, refreshLocal]);
+  }, [enabled, userId, refresh, refreshLocal]);
 
   const wasPending = useRef(false);
   useEffect(() => {
