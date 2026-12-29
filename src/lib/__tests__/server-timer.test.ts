@@ -94,6 +94,23 @@ describe("server timer", () => {
     expect(rpc).toHaveBeenCalledTimes(7);
   });
 
+  it("reports both missing timer reads without logging credentials or request details", async () => {
+    const { client, rpc } = fixture();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const message = "Could not find the function public.get_active_session without parameters in the schema cache";
+    rpc.mockResolvedValueOnce({ error: { code: "PGRST202", message, details: "private" } })
+      .mockResolvedValueOnce({ error: { code: "PGRST202", message: "Missing RPC Authorization: Bearer private" } });
+    try {
+      await expect(readTimer(client, user)).rejects.toThrow(TimerServiceUnavailable);
+      expect(warn.mock.calls).toEqual([
+        ["Timer RPC failed", "get_active_session", "PGRST202", message],
+        ["Timer RPC failed", "heartbeat_session", "PGRST202", "[redacted]"],
+      ]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("reads globally and keeps the server team across heartbeats", async () => {
     const { client, rpc } = fixture();
     rpc.mockResolvedValue({ data: running });

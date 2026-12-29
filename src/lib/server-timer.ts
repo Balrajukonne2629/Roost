@@ -56,14 +56,25 @@ export class TimerServiceUnavailable extends Error {
 }
 
 export async function readTimer(client: Client, userId: string, heartbeatId?: string) {
-  let { data, error } = heartbeatId
-    ? await client.rpc("heartbeat_session", { p_session_id: heartbeatId })
-    : await client.rpc("get_active_session", {});
+  async function read(sessionId?: string) {
+    const result = sessionId
+      ? await client.rpc("heartbeat_session", { p_session_id: sessionId })
+      : await client.rpc("get_active_session", {});
+    if (result.error) {
+      const { code, message } = result.error;
+      const rpc = sessionId ? "heartbeat_session" : "get_active_session";
+      // Only log known PostgREST diagnostics. Arbitrary server text can contain credentials.
+      const signature = sessionId ? "heartbeat_session(p_session_id)" : "get_active_session without parameters";
+      const expected = `Could not find the function public.${signature} in the schema cache`;
+      console.warn("Timer RPC failed", rpc, /^(PGRST\d{3}|[A-Z0-9]{5})$/.test(code) ? code : "unknown",
+        message === expected ? message : "[redacted]");
+    }
+    return result;
+  }
+  let { data, error } = await read(heartbeatId);
   if (error?.code === "PGRST202") {
     // 0025 reads the same authoritative row before touching presence on an ID match.
-    ({ data, error } = heartbeatId
-      ? await client.rpc("get_active_session", {})
-      : await client.rpc("heartbeat_session", { p_session_id: "00000000-0000-0000-0000-000000000000" }));
+    ({ data, error } = await read(heartbeatId ? undefined : "00000000-0000-0000-0000-000000000000"));
   }
   if (error?.code === "PGRST202") {
     throw new TimerServiceUnavailable();
