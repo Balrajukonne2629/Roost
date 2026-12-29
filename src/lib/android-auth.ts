@@ -4,6 +4,11 @@ import type { AuthChangeEvent, Session } from "@supabase/supabase-js";
 export const android = Capacitor.getPlatform() === "android";
 const url = import.meta.env.VITE_SUPABASE_URL;
 const key = import.meta.env.VITE_SUPABASE_ANON_KEY;
+export function checkAndroidEndpoint() {
+  if (Capacitor.DEBUG === true && url === "http://127.0.0.1:54321") return;
+  if (/^https:\/\/[a-z0-9]+\.supabase\.co$/.test(url)) return;
+  throw new Error("Supabase endpoint is not allowed for this Android build");
+}
 type PublicSession = Pick<Session, "access_token" | "expires_at" | "user">;
 type Listener = (event: AuthChangeEvent, session: PublicSession | null) => void;
 const listeners = new Set<Listener>();
@@ -41,8 +46,9 @@ function publish(event: AuthChangeEvent, session: PublicSession | null) {
 }
 
 async function invoke(op: string, body?: object) {
-  if (url !== "http://127.0.0.1:54321") throw new Error("Android spike requires local Supabase");
-  ready ??= handoff("sb-127-auth-token", localStorage, sessionStorage, (legacy, remember) =>
+  checkAndroidEndpoint();
+  const storageKey = `sb-${new URL(url).hostname.split(".")[0]}-auth-token`;
+  ready ??= handoff(storageKey, localStorage, sessionStorage, (legacy, remember) =>
     native.invoke({ url, key, op: "handoff", body: legacy, remember })
   ).catch(error => {
     ready = undefined;

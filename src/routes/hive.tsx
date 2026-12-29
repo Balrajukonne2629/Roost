@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@/hooks/use-auth";
 import { useProfile } from "@/hooks/use-profile";
-import { useSessions } from "@/hooks/use-sessions";
+import { useSessionMetrics } from "@/hooks/use-sessions";
 import { useTeam } from "@/hooks/use-team";
 import { useTeamAnalytics } from "@/hooks/use-team-analytics";
 import { answerHiveQuery } from "@/lib/hive-intelligence";
@@ -18,7 +18,7 @@ function HivePage() {
   const { user } = useAuth();
   const { team } = useTeam(user?.id, user?.email);
   const { profile } = useProfile(user?.id);
-  const { sessions } = useSessions(user?.id, team?.id);
+  const { sessions, isLoading, error } = useSessionMetrics(user?.id);
   const timeZone = profile?.timezone || "UTC";
   const { summary } = useTeamAnalytics(team?.id, timeZone);
 
@@ -41,6 +41,9 @@ function HivePage() {
     };
   }, [sessions, summary, timeZone]);
 
+  if (error) return <p role="alert">{error.message}</p>;
+  if (isLoading) return <p role="status">Loading study history…</p>;
+
   function handleAsk(e: React.FormEvent) {
     e.preventDefault();
     if (!query.trim()) return;
@@ -52,7 +55,7 @@ function HivePage() {
   return (
     <div className="mx-auto max-w-2xl space-y-4">
       <div className="rounded-xl border border-border bg-card p-5">
-        <h1 className="text-xl font-semibold">Hive Intelligence</h1>
+        <h1 className="page-heading">Hive Intelligence</h1>
         <p className="mt-1 text-sm text-muted-foreground">
           Rule-based study assistant. Runs locally on your data with zero external calls.
         </p>

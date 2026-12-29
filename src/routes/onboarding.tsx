@@ -77,6 +77,7 @@ function OnboardingPage() {
 
   return (
     <div className="mx-auto max-w-lg space-y-6">
+      <h1 className="page-heading">Team onboarding</h1>
       {myInvites.length > 0 && (
         <section className="space-y-3 rounded-xl border border-border bg-card p-5">
           <h2 className="text-base font-semibold">Pending invites</h2>

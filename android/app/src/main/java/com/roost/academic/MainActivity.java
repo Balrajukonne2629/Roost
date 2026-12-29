@@ -12,6 +12,7 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(NativeAuthPlugin.class);
         registerPlugin(RoostWidgetPlugin.class);
+        registerPlugin(StudyExportPlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
     }

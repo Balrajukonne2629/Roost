@@ -9,7 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { MemberBadge } from "@/components/member-badge";
 import { useAuth } from "@/hooks/use-auth";
 import { useChat } from "@/hooks/use-chat";
-import { useTeamSearch } from "@/hooks/use-search";
+import { TeamSearch } from "@/components/team-search";
 import { useTeam } from "@/hooks/use-team";
 import { useTeamProfiles } from "@/hooks/use-team-profiles";
 import { useVault } from "@/hooks/use-vault";
@@ -45,14 +45,12 @@ function ChatAndCollabPage() {
     openItem,
     deleteItem,
   } = useVault(team?.id, user?.id);
-  const { results, searching, search } = useTeamSearch(team?.id);
 
   const [msg, setMsg] = useState("");
   const [annTitle, setAnnTitle] = useState("");
   const [annBody, setAnnBody] = useState("");
   const [vTitle, setVTitle] = useState("");
   const [vUrl, setVUrl] = useState("");
-  const [searchQ, setSearchQ] = useState("");
 
   if (!user || !team) {
     return (
@@ -67,6 +65,7 @@ function ChatAndCollabPage() {
 
   return (
     <div className="mx-auto max-w-3xl space-y-4">
+      <h1 className="page-heading">Team Chat & Vault</h1>
       <Tabs defaultValue="chat">
         <TabsList>
           <TabsTrigger value="chat">Chat</TabsTrigger>
@@ -256,32 +255,7 @@ function ChatAndCollabPage() {
         </TabsContent>
 
         <TabsContent value="search" className="space-y-3">
-          <div className="flex gap-2">
-            <Input
-              value={searchQ}
-              onChange={(e) => {
-                setSearchQ(e.target.value);
-                void search(e.target.value).catch((err) => toast.error(err.message));
-              }}
-              placeholder="Search tasks, events, vault, chat, members…"
-            />
-          </div>
-          {searching && <p className="text-xs text-muted-foreground">Searching…</p>}
-          <div className="space-y-2">
-            {results.map((r) => (
-              <Link
-                key={`${r.entity_type}-${r.entity_id}`}
-                to={r.target_path as "/"}
-                className="flex items-center justify-between rounded-xl border border-border bg-card p-3 text-sm hover:bg-accent"
-              >
-                <div>
-                  <div className="font-medium">{r.title}</div>
-                  <div className="text-xs text-muted-foreground">{r.subtitle}</div>
-                </div>
-                <Badge variant="outline">{r.entity_type}</Badge>
-              </Link>
-            ))}
-          </div>
+          <TeamSearch teamId={team?.id} />
         </TabsContent>
       </Tabs>
     </div>

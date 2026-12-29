@@ -267,7 +267,7 @@ function TasksPage() {
   return (
     <div className="mx-auto max-w-2xl space-y-5">
       <div className="flex items-center justify-between">
-        <h1 className="text-xl font-semibold">Tasks ({parents.length})</h1>
+        <h1 className="page-heading">Tasks ({parents.length})</h1>
         <Button onClick={() => setOpen(true)}>New task</Button>
       </div>
 

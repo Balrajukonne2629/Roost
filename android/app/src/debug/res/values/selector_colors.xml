@@ -1,0 +1,5 @@
+<resources>
+    <color name="selector_muted">#485B73</color>
+    <color name="selector_ink">#163D99</color>
+    <color name="selector_fill">#DCEAFF</color>
+</resources>

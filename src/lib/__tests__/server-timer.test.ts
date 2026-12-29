@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ActiveSession } from "../database.types";
-import { changeTimer, readTimer, savedSummary, timerDeadline, timerState, type TimerCommand } from "../server-timer";
+import { TimerServiceUnavailable, changeTimer, readTimer, savedSummary, timerDeadline, timerState, type TimerCommand } from "../server-timer";
 import { computeTimerSnapshot } from "../timer-machine";
 
 const user = "owner";
@@ -77,6 +77,21 @@ describe("server timer", () => {
     }
     rpc.mockResolvedValueOnce({ data: "other" });
     await expect(changeTimer(client, user, { action: "stop", observed: paused })).rejects.toThrow("confirm");
+  });
+
+  it("uses the server heartbeat read only for a missing RPC and checks ownership", async () => {
+    const { client, rpc } = fixture();
+    const missing = { error: { code: "PGRST202" } };
+    rpc.mockResolvedValueOnce(missing).mockResolvedValueOnce({ data: running });
+    expect(await readTimer(client, user)).toEqual(running);
+    expect(rpc).toHaveBeenLastCalledWith("heartbeat_session", { p_session_id: "00000000-0000-0000-0000-000000000000" });
+    rpc.mockResolvedValueOnce(missing).mockResolvedValueOnce({ data: running });
+    await expect(readTimer(client, "another")).rejects.toThrow("confirm");
+    rpc.mockResolvedValueOnce(missing).mockResolvedValueOnce(missing);
+    await expect(readTimer(client, user)).rejects.toThrow(TimerServiceUnavailable);
+    rpc.mockResolvedValueOnce({ error: { code: "42501", message: "Denied" } });
+    await expect(readTimer(client, user)).rejects.toThrow("Denied");
+    expect(rpc).toHaveBeenCalledTimes(7);
   });
 
   it("reads globally and keeps the server team across heartbeats", async () => {

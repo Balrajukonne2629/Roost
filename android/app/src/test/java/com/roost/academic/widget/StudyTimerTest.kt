@@ -11,11 +11,36 @@ class StudyTimerTest {
     private val b = a.copy(user = "bob", refresh = "bob-only")
     private val stop = TimerCommand(Action.STOP, "alice", "A", "session", "Math", 4, 100)
 
+    @Test fun subjectRedrawAndPendingStartNeverAdvanceAnIdleClock() {
+        for (age in listOf(0L, 1000L, 8000L, 60000L)) {
+            assertEquals("00:00", TimerCommand.fixedClock(false, false, age))
+        }
+        assertNull(TimerCommand.fixedClock(true, false, 0L))
+        assertNull(TimerCommand.fixedClock(true, false, 8000L))
+        assertEquals("00:08", TimerCommand.fixedClock(true, true, 8999L))
+        assertEquals("1:05:03", TimerCommand.fixedClock(true, true, 3903000L))
+        assertEquals("6:00:00", TimerCommand.fixedClock(true, false, 21600000L))
+    }
+
+    @Test fun transitionsRequireMatchingServerState() {
+        assertEquals(Action.BREAK, TimerCommand.transition("BREAK", "studying"))
+        assertEquals(Action.RESUME, TimerCommand.transition("RESUME", "break"))
+        assertNull(TimerCommand.transition("BREAK", "break"))
+        assertNull(TimerCommand.transition("RESUME", "studying"))
+        assertNull(TimerCommand.transition("BREAK", null))
+    }
+
+    @Test fun signInErrorsAreSpecificAndDoNotEchoArbitraryServerText() {
+        assertTrue(authErrorMessage(400, "invalid_credentials").contains("password"))
+        assertTrue(authErrorMessage(400, "email_not_confirmed").contains("Verify"))
+        assertFalse(authErrorMessage(400, "untrusted").contains("untrusted"))
+    }
+
     @Test fun doubleTapsAndOfflineStart() {
         assertEquals(Action.START, TimerCommand.accept(true, true, false, false))
         assertNull(TimerCommand.accept(true, true, false, true))
         assertNull(TimerCommand.accept(true, true, true, false))
-        assertNull(TimerCommand.accept(true, false, false, false))
+        assertEquals(Action.LOCAL_START, TimerCommand.accept(true, false, false, false))
         assertNull(TimerCommand.accept(false, true, true, true))
         assertNull(TimerCommand.accept(false, true, false, false))
     }
@@ -26,9 +51,23 @@ class StudyTimerTest {
         assertEquals(Attempt.WAIT_FOR_LOGIN, stop.attempt("bob", 300, true, true))
         assertEquals(Attempt.WAIT_FOR_LOGIN, stop.attempt(null, 400, true, true))
         val offline = stop.copy(action = TimerCommand.accept(false, false, true, false)!!)
-        assertEquals(Attempt.HOLD, offline.attempt("alice", 500, true, false))
+        assertEquals(Attempt.SEND, offline.attempt("alice", 500, true, false))
+        assertEquals("1970-01-01T00:00:00.100Z", offline.offlineAt)
+        assertNull(stop.offlineAt)
+        assertEquals(Attempt.WAIT_FOR_LOGIN, offline.attempt("bob", 500, true, false))
         assertEquals(4, offline.seq)
         assertEquals(100L, offline.at)
+    }
+
+    @Test fun queuedAndConfirmedStopsSuppressOnlyTheOriginalSession() {
+        for (action in listOf(Action.STOP, Action.OFFLINE_STOP)) {
+            val queued = stop.copy(action = action)
+            assertTrue(TimerCommand.stopped("session", null, queued))
+            assertFalse(TimerCommand.stopped("new", null, queued))
+        }
+        assertTrue(TimerCommand.stopped("session", "session", null))
+        assertFalse(TimerCommand.stopped("new", "session", null))
+        assertFalse(TimerCommand.stopped("session", null, stop.copy(action = Action.BREAK)))
     }
 
     @Test fun uncertainStartOnlyReconciles() {

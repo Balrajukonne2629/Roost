@@ -6,10 +6,10 @@ import { USERS, asUser, seedTestUsers } from "./rls-harness.mjs";
 const client = await connectLocalDb();
 const { alice: admin, bob: owner, carol: outsider } = USERS;
 const id = randomUUID();
-const goalId = randomUUID();
+let goalId;
 const insertGoal = `insert into public.goals
-  (id, user_id, team_id, kind, target_hours, starts_on, ends_on)
-  values ($1, $2, $3, 'weekly_hours', 5, current_date, current_date + 6)`;
+  (user_id, team_id, kind, target_hours, starts_on, ends_on)
+  values ($1, $2, 'weekly_hours', 5, current_date, current_date + 6) returning id`;
 const query = (user, sql, args = []) => asUser(client, user, () => client.query(sql, args));
 
 async function join(team, approver) {
@@ -65,7 +65,7 @@ async function goalCase(label, user, sql, args, expected) {
 async function checkGoals(label, teamId, active) {
   const prefix = "goals " + label;
   await goalCase(prefix + " SELECT", owner, "select id from public.goals where id=$1", [goalId], [1]);
-  await goalCase(prefix + " INSERT", owner, insertGoal, [randomUUID(), owner, teamId],
+  await goalCase(prefix + " INSERT", owner, insertGoal, [owner, teamId],
     active ? [1] : ["42501"]);
   await goalCase(prefix + " UPDATE", owner,
     "update public.goals set target_hours=7 where id=$1 returning id", [goalId],
@@ -80,7 +80,7 @@ try {
   const { rows: [alpha] } = await query(admin, "select * from create_team('Alpha','delete-alpha')");
   const { rows: [beta] } = await query(outsider, "select * from create_team('Beta','delete-beta')");
   await join(alpha, admin);
-  await query(owner, insertGoal, [goalId, owner, alpha.id]);
+  goalId = (await query(owner, insertGoal, [owner, alpha.id])).rows[0].id;
   // Exercise the trigger independently of the membership policies.
   await client.query("savepoint goal_trigger");
   try {
@@ -114,7 +114,7 @@ try {
   await join(beta, outsider);
   await checkHistory("owner now in another team");
   await checkGoals("moved (old team)", alpha.id, false);
-  await goalCase("goals moved INSERT new team", owner, insertGoal, [randomUUID(), owner, beta.id], [1]);
+  await goalCase("goals moved INSERT new team", owner, insertGoal, [owner, beta.id], [1]);
   await goalCase("goals moved UPDATE old team to new team", owner,
     "update public.goals set team_id=$2 where id=$1 returning id", [goalId, beta.id], [0, "42501"]);
   await client.query("rollback to before_leave");

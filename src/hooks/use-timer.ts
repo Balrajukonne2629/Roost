@@ -4,7 +4,7 @@ import type { ActiveSession } from "@/lib/database.types";
 import { generateDeterministicSessionId } from "@/lib/session-lifecycle";
 import { getSupabase, isSupabaseConfigured } from "@/lib/supabase";
 import { changeTimer, readTimer, savedSummary, timerDeadline, timerState, type TimerCommand } from "@/lib/server-timer";
-import { syncWidgetState } from "@/lib/widget-bridge";
+import { canOfferPhoneTimer, changeLocalTimer, refreshDailyWidgets, stopWidgetTimer, syncWidgetState, timerStatus, widgetStopped } from "@/lib/widget-bridge";
 
 export type SessionSummary = Awaited<ReturnType<typeof savedSummary>>;
 
@@ -13,9 +13,22 @@ export function useTimer(userId: string | undefined, teamId: string | undefined)
   const enabled = isSupabaseConfigured() && Boolean(userId);
   // Active sessions are global per user. A selection change must never reset this key.
   const key = useMemo(() => ["active-session", userId] as const, [userId]);
+  const local = useQuery({
+    queryKey: ["timer-status", userId],
+    enabled,
+    networkMode: "always",
+    retry: false,
+    queryFn: () => timerStatus(userId!),
+    refetchInterval: query => {
+      const status = query.state.data;
+      return status && !status.conflict && (status.pendingStop || status.pendingStart || status.offline || status.local) ? 3000 : false;
+    },
+  });
+  const status = local.data;
+  const refreshLocal = local.refetch;
   const timer = useQuery({
     queryKey: key,
-    enabled,
+    enabled: enabled && !local.isPending && !status?.offline && !status?.local && !status?.pendingStop,
     networkMode: "always",
     retry: false,
     refetchOnMount: "always",
@@ -24,44 +37,94 @@ export function useTimer(userId: string | undefined, teamId: string | undefined)
     refetchInterval: query => query.state.data ? 120_000 : false,
     queryFn: async () => {
       const previous = qc.getQueryData<ActiveSession | null>(key);
-      const active = await readTimer(getSupabase(), userId!, previous?.session_id);
+      const active = await readTimer(getSupabase(), userId!, previous?.session_id).catch(async error => {
+        if (previous && await widgetStopped(userId!, previous.session_id)) return null;
+        throw error;
+      });
       if (previous && previous.session_id !== active?.session_id) {
+        refreshDailyWidgets();
         void qc.invalidateQueries({ queryKey: ["study-sessions", userId] });
         void qc.invalidateQueries({ queryKey: ["live-status", previous.team_id] });
       }
       return active;
     },
   });
-  const active = timer.data;
+  // Native snapshots are for offline display only. Never send one back as a fresh server read.
+  const active = status?.pendingStop ? null : status?.local || status?.offline ? status.active ?? timer.data : timer.data;
+  const phoneOnly = !!teamId && !active && local.isSuccess && canOfferPhoneTimer(timer.error, status);
   const myState = useMemo(() => timerState(active), [active]);
   const deadline = timerDeadline(myState);
   const refresh = timer.refetch;
 
   useEffect(() => {
     if (!enabled) return;
-    const reload = () => void refresh({ cancelRefetch: false });
+    const reload = () => {
+      void refreshLocal().then(({ data }) => {
+        if (!data?.offline && !data?.local && !data?.pendingStop) void refresh({ cancelRefetch: false });
+      });
+    };
+    const onVisible = () => { if (!document.hidden) reload(); };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("offline", reload);
+    window.addEventListener("online", reload);
     window.addEventListener("focus", reload);
     window.addEventListener("pageshow", reload);
     return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("offline", reload);
+      window.removeEventListener("online", reload);
       window.removeEventListener("focus", reload);
       window.removeEventListener("pageshow", reload);
     };
-  }, [enabled, refresh]);
+  }, [enabled, refresh, refreshLocal]);
+
+  const wasPending = useRef(false);
+  useEffect(() => {
+    if (!status) return;
+    const pending = status.pendingStop || status.pendingStart;
+    if (wasPending.current && !pending && !status.offline) {
+      void refresh();
+      void qc.invalidateQueries({ queryKey: ["study-sessions", userId] });
+    }
+    wasPending.current = pending || (wasPending.current && status.offline);
+  }, [status, qc, refresh, userId]);
 
   useEffect(() => {
-    if (!enabled || !Number.isFinite(deadline)) return;
+    if (!enabled || status?.local || status?.offline || !Number.isFinite(deadline)) return;
     // If the device clock is ahead, wait before asking the server again.
     const delay = deadline - Date.now();
     const timeout = window.setTimeout(() => void refresh(), delay > 0 ? delay + 100 : 5_000);
     return () => window.clearTimeout(timeout);
-  }, [enabled, deadline, refresh, timer.dataUpdatedAt, timer.errorUpdatedAt]);
+  }, [enabled, status?.local, status?.offline, deadline, refresh, timer.dataUpdatedAt, timer.errorUpdatedAt]);
 
   const change = useMutation({
     networkMode: "always",
     retry: false,
     mutationFn: async (command: TimerCommand) => {
       if (!userId) throw new Error("Sign in to use the timer");
-      if (!navigator.onLine) throw new Error("You're offline. Reconnect and check the timer before retrying.");
+      const device = await timerStatus(userId);
+      if (device.pendingStop || device.pendingStart) throw new Error("Wait for the timer to sync.");
+      if (command.action === "start" && phoneOnly &&
+          (!canOfferPhoneTimer(qc.getQueryState(key)?.error, device) || qc.getQueryData(key))) {
+        throw new Error("Timer status changed. Check the timer and retry.");
+      }
+      if (device.local || ((device.offline || phoneOnly) && command.action === "start")) {
+        await changeLocalTimer(userId, command);
+        await qc.cancelQueries({ queryKey: key });
+        const updated = await refreshLocal();
+        if (command.action === "stop") {
+          qc.setQueryData(key, null);
+          if (!updated.data?.pendingStop) void qc.invalidateQueries({ queryKey: ["study-sessions", userId] });
+        }
+        return;
+      }
+      if (device.offline && command.action === "stop" && await stopWidgetTimer(command.observed, true)) {
+        await qc.cancelQueries({ queryKey: key });
+        qc.setQueryData(key, null);
+        await refreshLocal();
+        return;
+      }
+      if (device.offline) throw new Error("You're offline. Reconnect and check the timer before retrying.");
       const row = await changeTimer(getSupabase(), userId, command);
       await qc.cancelQueries({ queryKey: key });
       // An idempotent stop retry may refer to an older session.
@@ -69,15 +132,23 @@ export function useTimer(userId: string | undefined, teamId: string | undefined)
       if (command.action === "start" || !current || current.session_id === command.observed.session_id) {
         qc.setQueryData(key, row);
       }
+      if (command.action === "stop") {
+        await stopWidgetTimer(command.observed, false).catch(() => console.warn("Widget stop sync failed"));
+      }
       const origin = command.action === "start" ? command.teamId : command.observed.team_id;
       void qc.invalidateQueries({ queryKey: ["live-status", origin] });
       if (!row && command.action !== "start") {
+        refreshDailyWidgets();
         void qc.invalidateQueries({ queryKey: ["study-sessions", userId] });
         return savedSummary(getSupabase(), command.observed);
       }
     },
     // Reconcile even after an ambiguous network failure or stale device action.
-    onSettled: () => qc.invalidateQueries({ queryKey: key }),
+    onSettled: () => {
+      const device = qc.getQueryData<typeof status>(["timer-status", userId]);
+      if (device?.offline || device?.local || device?.pendingStop) return;
+      return qc.invalidateQueries({ queryKey: key });
+    },
   });
 
   const pending = useRef(false);
@@ -96,22 +167,34 @@ export function useTimer(userId: string | undefined, teamId: string | undefined)
   };
 
   useEffect(() => {
-    if (!enabled || !userId || !teamId || !timer.isSuccess) return;
-    void syncWidgetState(active ?? null, { userId, teamId }, timer.dataUpdatedAt);
-  }, [active, enabled, timer.isSuccess, timer.dataUpdatedAt, teamId, userId]);
+    if (!enabled || !userId || !teamId || !timer.isSuccess || timer.isFetching || status?.offline || status?.local || status?.pendingStop) return;
+    void syncWidgetState(active ?? null, { userId, teamId }, timer.dataUpdatedAt).then(stopped => {
+      if (stopped && active && qc.getQueryData<ActiveSession | null>(key)?.session_id === active.session_id) {
+        qc.setQueryData(key, null);
+      }
+    });
+  }, [active, enabled, key, qc, status?.offline, status?.local, status?.pendingStop, timer.isFetching, timer.isSuccess, timer.dataUpdatedAt, teamId, userId]);
 
   return {
     state: myState,
     runningTeamId: active?.team_id,
-    isLoading: enabled && timer.isPending,
+    phoneOnly,
+    local: status?.local,
+    cachedTeamId: status?.offline ? status.teamId : undefined,
+    offline: status?.offline,
+    pendingStop: status?.pendingStop,
+    pendingStart: status?.pendingStart,
+    conflict: status?.conflict,
+    isLoading: enabled && timer.isPending && !active && !status?.pendingStop && !status?.offline,
     error: timer.error,
     hasSnapshot: active !== undefined,
     refresh,
     isPending: change.isPending,
     startTimer: async (input: { subject: string; activityId: string | null }) => {
-      if (!teamId || !userId) throw new Error("Team and user required");
+      const origin = teamId || (status?.offline && status.teamId);
+      if (!origin || !userId) throw new Error("Team and user required");
       return send({
-        action: "start", ...input, teamId,
+        action: "start", ...input, teamId: origin,
         sessionId: generateDeterministicSessionId(userId, Date.now()),
       });
     },

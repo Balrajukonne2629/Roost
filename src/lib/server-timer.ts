@@ -48,10 +48,26 @@ function confirmed(row: ActiveSession | null, userId: string) {
   return row;
 }
 
+// Both authoritative reads must be missing. Never classify access, network or write failures this way.
+export class TimerServiceUnavailable extends Error {
+  constructor() {
+    super("Live timers are unavailable. Check the server migrations and API schema cache.");
+  }
+}
+
 export async function readTimer(client: Client, userId: string, heartbeatId?: string) {
-  const { data, error } = heartbeatId
+  let { data, error } = heartbeatId
     ? await client.rpc("heartbeat_session", { p_session_id: heartbeatId })
     : await client.rpc("get_active_session", {});
+  if (error?.code === "PGRST202") {
+    // 0025 reads the same authoritative row before touching presence on an ID match.
+    ({ data, error } = heartbeatId
+      ? await client.rpc("get_active_session", {})
+      : await client.rpc("heartbeat_session", { p_session_id: "00000000-0000-0000-0000-000000000000" }));
+  }
+  if (error?.code === "PGRST202") {
+    throw new TimerServiceUnavailable();
+  }
   if (error) throw new Error(error.message || "Could not refresh the timer");
   return confirmed(data, userId);
 }

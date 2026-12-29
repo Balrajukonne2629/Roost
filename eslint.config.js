@@ -6,7 +6,7 @@ import globals from "globals";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["dist", "src/routeTree.gen.ts", "android", "src-tauri"] },
+  { ignores: [".tanstack", "dist", "src/routeTree.gen.ts", "android", "src-tauri"] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

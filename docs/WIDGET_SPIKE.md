@@ -1,12 +1,13 @@
 # Android Study Timer proof spike
 
-Branch `widget-spike` starts at `50fd35a`. This is a debug-only local experiment.
-No phone test has been run. The timestamp-and-sequence overload is awaiting approval.
+Debug app `com.roost.academic.spike` accepts only `http://127.0.0.1:54321` and `https://rqoxwopugaheuspzfqil.supabase.co`.
+For cloud TEST use the URL and public anon key in ignored `.env.local`, then build web, run `npx cap sync android` and `assembleDebug`.
+Skip local services and ADB reverse for cloud TEST. Release settings are unchanged.
 An offline Stop is deliberately held on disk. No client presently replays it.
 A pending conflict requires review. There is no resolution UI in this build.
 Legacy records in roost_widget_store are preserved. Do not clear app data.
 
-## Build for a disposable test phone
+## Local-only build and checks
 
 Use a dedicated test device/profile without production Roost data. Use two local
 test accounts and two teams. Confirm that the disposable stack is isolated and
@@ -81,7 +82,7 @@ from public.study_sessions order by ended_at desc limit 20;
    session locally and wait for access expiry. Expect Sign in required on refresh.
    Switch to B and verify no A subject or command is sent. Sign back into A.
    Verify logout removes the native login, including after restart.
-6. While running use `& $adb shell am force-stop com.roost.academic`. Record
+6. While running use `& $adb shell am force-stop com.roost.academic.spike`. Record
    launcher behavior. Android may suspend delivery and jobs until manual relaunch.
    Reopen Roost, verify the original ID and check that replay does not duplicate.
 7. Last, turn on airplane mode, turn off Wi-Fi, and remove the USB mapping.

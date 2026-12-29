@@ -167,6 +167,7 @@ function AuthPage() {
 
   return (
     <div className="mx-auto max-w-md space-y-4">
+      <h1 className="page-heading">Roost</h1>
       {!configured && (
         <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
           Missing <code>VITE_SUPABASE_ANON_KEY</code> in <code>.env</code>.

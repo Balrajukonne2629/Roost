@@ -1,5 +1,6 @@
-import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { flattenPages, getNextCursor } from "@/lib/pagination";
+import { refreshDailyWidgets } from "@/lib/widget-bridge";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { flattenPages, collectPages } from "@/lib/pagination";
 import {
   generateDeterministicSessionId,
   validateManualSessionInput,
@@ -8,6 +9,23 @@ import { getSupabase, isSupabaseConfigured } from "@/lib/supabase";
 
 const SESSIONS_PAGE_SIZE = 30;
 
+// Totals use every page, without fetching notes or subjects.
+export function useSessionMetrics(userId: string | undefined) {
+  const query = useQuery({
+    queryKey: ["study-sessions", userId, "metrics"],
+    enabled: isSupabaseConfigured() && Boolean(userId),
+    queryFn: () => collectPages(async (from, to) => {
+      const { data, error } = await getSupabase().from("study_sessions")
+        .select("started_at,focus_seconds,break_seconds,activity_id")
+        .eq("user_id", userId!)
+        .order("started_at", { ascending: false }).order("id").range(from, to);
+      if (error) throw new Error(error.message);
+      return data;
+    }),
+  });
+  return { sessions: query.data ?? [], isLoading: query.isLoading, error: query.error };
+}
+
 export function useSessions(userId: string | undefined, teamId: string | undefined) {
   const qc = useQueryClient();
   const enabled = isSupabaseConfigured() && Boolean(userId);
@@ -15,22 +33,38 @@ export function useSessions(userId: string | undefined, teamId: string | undefin
   const query = useInfiniteQuery({
     queryKey: ["study-sessions", userId],
     enabled,
-    initialPageParam: undefined as string | undefined,
+    initialPageParam: 0,
     queryFn: async ({ pageParam }) => {
-      let q = getSupabase()
+      const { data, error } = await getSupabase()
         .from("study_sessions")
         .select("*")
         .eq("user_id", userId!)
         .order("started_at", { ascending: false })
-        .limit(SESSIONS_PAGE_SIZE);
-      if (pageParam) q = q.lt("started_at", pageParam);
-      const { data, error } = await q;
+        .order("id")
+        .range(pageParam, pageParam + SESSIONS_PAGE_SIZE - 1);
       if (error) throw error;
       return data ?? [];
     },
-    getNextPageParam: (lastPage) =>
-      getNextCursor(lastPage, SESSIONS_PAGE_SIZE, (r) => r.started_at),
+    getNextPageParam: (lastPage, _, offset) =>
+      lastPage.length < SESSIONS_PAGE_SIZE ? undefined : offset + lastPage.length,
   });
+
+  async function exportHistory() {
+    if (!userId) throw new Error("Sign in to export study history");
+    return collectPages(async (from, to) => {
+      const { data, error } = await getSupabase().from("study_sessions")
+        .select("subject,started_at,ended_at,focus_seconds,break_seconds,break_count,notes")
+        .eq("user_id", userId)
+        .order("started_at", { ascending: false }).order("id").range(from, to);
+      if (error) throw new Error(error.message);
+      return data;
+    });
+  }
+
+  const sessionsChanged = () => {
+    refreshDailyWidgets();
+    return qc.invalidateQueries({ queryKey: ["study-sessions", userId] });
+  };
 
   const createManual = useMutation({
     mutationFn: async (input: {
@@ -74,7 +108,7 @@ export function useSessions(userId: string | undefined, teamId: string | undefin
       if (!data || data.length === 0) throw new Error("Session insert affected 0 rows");
       return data[0];
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["study-sessions", userId] }),
+    onSuccess: sessionsChanged,
   });
 
   const updateSession = useMutation({
@@ -113,7 +147,7 @@ export function useSessions(userId: string | undefined, teamId: string | undefin
       if (!data || data.length === 0) throw new Error("Session update affected 0 rows");
       return data[0];
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["study-sessions", userId] }),
+    onSuccess: sessionsChanged,
   });
 
   const deleteSession = useMutation({
@@ -127,10 +161,11 @@ export function useSessions(userId: string | undefined, teamId: string | undefin
       if (!data || data.length === 0) throw new Error("Session delete affected 0 rows");
       return data[0];
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["study-sessions", userId] }),
+    onSuccess: sessionsChanged,
   });
 
   return {
+    exportHistory,
     sessions: flattenPages(query.data?.pages),
     isLoading: query.isLoading,
     error: query.error,

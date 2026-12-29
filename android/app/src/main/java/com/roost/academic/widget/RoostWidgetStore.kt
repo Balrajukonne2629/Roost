@@ -16,9 +16,17 @@ internal class RoostWidgetStore(context: Context, val user: String) {
     private val prefs = context.getSharedPreferences("study_timer_v1", Context.MODE_PRIVATE)
     val state = JSONObject(prefs.getString(user, "{}")!!)
     val active get() = state.optJSONObject("active")
+    val local get() = active?.has("localBreakMs") == true
     val pending get() = state.optJSONObject("pending")?.let {
         TimerCommand(Action.valueOf(it.getString("action")), user, it.getString("team"),
             it.getString("session"), it.getString("subject"), it.getInt("seq"), it.getLong("at"))
+    }
+
+    fun stopped(id: String?) = TimerCommand.stopped(id, state.optString("lastStopped"), pending)
+
+    fun confirmStop(id: String) {
+        state.put("lastStopped", id)
+        complete(null)
     }
 
     fun queue(command: TimerCommand) {
@@ -28,7 +36,11 @@ internal class RoostWidgetStore(context: Context, val user: String) {
             .put("subject", command.subject).put("seq", command.seq).put("at", command.at))
         state.remove("sent")
         state.remove("conflict")
-        save(if (command.action == Action.OFFLINE_STOP) "Stop pending - offline" else "Pending")
+        save(when (command.action) {
+            Action.OFFLINE_STOP, Action.SAVE_LOCAL -> "Waiting to sync"
+            Action.START -> "Contacting Roost"
+            else -> "Pending"
+        })
     }
 
     fun complete(row: JSONObject?, message: String = "") {

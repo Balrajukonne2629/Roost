@@ -9,19 +9,31 @@ def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
 def timerLimits = new groovy.json.JsonSlurper().parse(rootProject.file('../src/lib/timer-limits.json'))
 
+def publicKeyAllowed = { String key ->
+    if (key ==~ /sb_publishable_[A-Za-z0-9_-]+/) return true
+    if (!(key ==~ /[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/)) return false
+    try {
+        def payload = Base64.urlDecoder.decode(key.split(/\./)[1])
+        return new groovy.json.JsonSlurper().parse(payload).role == 'anon'
+    } catch (Exception ignored) { return false }
+}
+// .env.local is the debug spike. Use the same release values for Vite and Android.
+def releaseEnv = new Properties()
+def releaseFile = rootProject.file('../.env')
+if (releaseFile.exists()) releaseFile.withReader('UTF-8') { releaseEnv.load(it) }
+def releaseUrl = System.getenv("VITE_SUPABASE_URL") ?: releaseEnv.getProperty("VITE_SUPABASE_URL", "")
+def releaseKey = System.getenv("VITE_SUPABASE_ANON_KEY") ?: releaseEnv.getProperty("VITE_SUPABASE_ANON_KEY", "")
+
 android {
     buildFeatures { buildConfig = true }
     namespace = "com.roost.academic"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        def spikeKey = System.getenv("ROOST_LOCAL_ANON_KEY") ?: ""
-        if (!(spikeKey ==~ /[A-Za-z0-9_.-]*/)) throw new GradleException("Invalid local public key")
-        buildConfigField "String", "SPIKE_KEY", groovy.json.JsonOutput.toJson(spikeKey)
         buildConfigField "long", "BREAK_LIMIT_MS", timerLimits.BREAK_LIMIT_MS.toString() + "L"
         applicationId "com.roost.academic"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode 5
+        versionName "1.2.2"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -30,15 +42,37 @@ android {
         }
     }
     buildTypes {
+        debug {
+            applicationIdSuffix ".spike"
+            def local = new Properties()
+            def envFile = rootProject.file('../.env.local')
+            if (envFile.exists()) envFile.withReader('UTF-8') { local.load(it) }
+            def endpoint = System.getenv("VITE_SUPABASE_URL") ?: local.getProperty("VITE_SUPABASE_URL", "http://127.0.0.1:54321")
+            def publicKey = System.getenv("VITE_SUPABASE_ANON_KEY") ?: System.getenv("ROOST_LOCAL_ANON_KEY") ?: local.getProperty("VITE_SUPABASE_ANON_KEY", "")
+            if (publicKey && !publicKeyAllowed(publicKey)) throw new GradleException("Invalid debug public key")
+            buildConfigField "String", "SPIKE_URL", groovy.json.JsonOutput.toJson(endpoint)
+            buildConfigField "String", "SPIKE_KEY", groovy.json.JsonOutput.toJson(publicKey)
+        }
         release {
+            buildConfigField "String", "SPIKE_URL", groovy.json.JsonOutput.toJson(releaseUrl)
+            buildConfigField "String", "SPIKE_KEY", groovy.json.JsonOutput.toJson(publicKeyAllowed(releaseKey) ? releaseKey : "")
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
 }
 
+def webAssets = fileTree("src/main/assets/public/assets") { include "**/*.js" }
+tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+    doFirst {
+        if (!(releaseUrl ==~ /https:\/\/[a-z0-9]+\.supabase\.co/) || !publicKeyAllowed(releaseKey))
+            throw new GradleException("Release requires a hosted HTTPS Supabase URL and publishable or anon key")
+        if (![releaseUrl, releaseKey].every { value -> webAssets.any { it.getText("UTF-8").contains(value) } })
+            throw new GradleException("Rebuild and copy Capacitor assets with the release Supabase URL and public key")
+    }
+}
+
 dependencies {
-    implementation "androidx.work:work-runtime:2.10.0"
     implementation fileTree(include: ['*.jar'], dir: 'libs')
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"

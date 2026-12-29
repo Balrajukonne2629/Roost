@@ -8,9 +8,10 @@
     android:padding="12dp">
 
     <TextView
+        android:id="@+id/breakdown_heading"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="Today Breakdown"
+        android:text="@string/widget_breakdown_label"
         android:textColor="@color/widget_muted"
         android:textSize="12sp" />
 
@@ -21,7 +22,7 @@
         android:layout_marginTop="6dp"
         android:ellipsize="end"
         android:maxLines="4"
-        android:text="No sessions today"
+        android:text="Not synced yet"
         android:textColor="@color/widget_fg"
         android:textSize="13sp" />
 </LinearLayout>

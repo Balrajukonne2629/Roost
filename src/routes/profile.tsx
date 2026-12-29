@@ -148,6 +148,7 @@ function ProfileForm({
       onSubmit={handleSubmit}
       className="mx-auto max-w-lg space-y-4 rounded-xl border border-border bg-card p-5"
     >
+      <h1 className="page-heading">Profile</h1>
       <div className="space-y-1.5">
         <Label htmlFor="p-name">Full name</Label>
         <Input id="p-name" value={fullName} onChange={(e) => setFullName(e.target.value)} />

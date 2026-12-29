@@ -1,8 +1,9 @@
 import { Capacitor } from "@capacitor/core";
 import { LocalNotifications } from "@capacitor/local-notifications";
 import { toast } from "sonner";
+import { widgetStopped } from "./widget-bridge";
 
-export async function notifyUser(title: string, body: string): Promise<void> {
+export async function notifyUser(title: string, body: string, userId: string, sessionId: string): Promise<void> {
   toast.info(title, { description: body });
 
   if (Capacitor.isNativePlatform()) {
@@ -15,13 +16,15 @@ export async function notifyUser(title: string, body: string): Promise<void> {
       await LocalNotifications.schedule({
         notifications: [
           {
-            id: Math.floor(Date.now() % 2_000_000_000),
+            // Reserved for the timer checkpoint in RoostWidgetProviders.kt.
+            id: 2_100_000_001,
             title,
             body,
-            schedule: { at: new Date(Date.now() + 200) },
           },
         ],
       });
+      // Stop may have happened while the permission dialog was open.
+      await widgetStopped(userId, sessionId);
     } catch (err) {
       console.error("Local notification failed:", err);
     }

@@ -1,4 +1,4 @@
-import { android, androidAccessToken, androidAuth, bindRealtime } from "./android-auth";
+import { android, androidAccessToken, androidAuth, bindRealtime, checkAndroidEndpoint } from "./android-auth";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "./database.types";
 
@@ -43,7 +43,7 @@ export function getSupabase(): SupabaseClient<Database> {
   }
   if (!client) {
     if (android) {
-      if (url !== "http://127.0.0.1:54321") throw new Error("Android spike requires local Supabase");
+      checkAndroidEndpoint();
       const nativeClient = createClient<Database>(url, anonKey, { accessToken: androidAccessToken });
       bindRealtime(token => {
         if (!token) void nativeClient.removeAllChannels();

@@ -1,13 +1,15 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_root"
     android:layout_width="match_parent" android:layout_height="match_parent"
-    android:orientation="vertical">
+    android:orientation="vertical" android:background="@color/widget_bg" android:padding="10dp">
     <TextView android:id="@+id/focus_subject" android:layout_width="match_parent"
-        android:layout_height="wrap_content" android:maxLines="1" android:text="Focus" />
-    <Chronometer android:id="@+id/focus_elapsed" android:layout_width="match_parent"
-        android:layout_height="wrap_content" />
+        android:layout_height="wrap_content" android:maxLines="1" android:text="Focus" android:textColor="@color/widget_fg" android:textStyle="bold" android:textSize="15sp" />
+    <TextView android:id="@+id/focus_fixed" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:text="00:00" android:textSize="24sp" android:textColor="@color/widget_fg" android:textStyle="bold" />
+    <Chronometer android:id="@+id/focus_elapsed" android:visibility="gone" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:textSize="24sp" android:textColor="@color/widget_fg" android:textStyle="bold" />
     <TextView android:id="@+id/focus_message" android:layout_width="match_parent"
-        android:layout_height="wrap_content" android:maxLines="2" android:text="Open Roost" />
+        android:layout_height="wrap_content" android:maxLines="1" android:textColor="@color/widget_muted" android:textSize="12sp" android:text="Open Roost" />
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content">
         <Button android:id="@+id/btn_primary" android:layout_width="0dp" android:layout_weight="1"
             android:layout_height="wrap_content" android:text="Start" />

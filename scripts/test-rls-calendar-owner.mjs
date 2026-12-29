@@ -80,13 +80,20 @@ try {
      values ($1,$2,'team','Spoof',now())`,
     [team.id, creator]
   );
+  // Verify both triggers even if the restricted roles cannot reach them.
+  await check("owner-level calendar attribution locks", async () => {
+    await expectThrows(client, () => client.query(transfer, [shared, admin]),
+      "creator lock", { code: "42501", message: "calendar creator_id is immutable" });
+    await expectThrows(client, () => client.query("update calendar_events set team_id=$2 where id=$1",
+      [shared, other.id]), "team lock", { code: "42501", message: "team_id is immutable" });
+  });
   await check("service_role cannot change creator_id", async () => {
     await client.query("set local role service_role");
     await expectThrows(
       client,
       () => client.query(transfer, [shared, admin]),
       "service_role transfer",
-      { code: "42501", message: "calendar creator_id is immutable" }
+      { code: "42501", message: /calendar creator_id is immutable|permission denied for table calendar_events/ }
     );
   });
 
@@ -121,7 +128,7 @@ try {
     admin,
     "update calendar_events set team_id=$2 where id=$1",
     [shared, other.id],
-    "team_id is immutable"
+    /team_id is immutable|permission denied for table calendar_events/
   );
 
   await query(creator, "select leave_team()");

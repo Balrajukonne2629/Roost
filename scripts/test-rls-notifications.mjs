@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { connectDb } from "./db-common.mjs";
-import { USERS, asUser, expectThrows, seedTestUsers } from "./rls-harness.mjs";
+import { USERS, asUser, expectNoRead, expectThrows, seedTestUsers } from "./rls-harness.mjs";
 
 const client = await connectDb();
 const { alice, bob, carol } = USERS;
@@ -78,8 +78,7 @@ try {
 
   await check("anon reads zero rows", async () => {
     await client.query("set local role anon");
-    const { rows } = await client.query("select id from public.notifications");
-    assert.equal(rows.length, 0);
+    await expectNoRead(client, "select id from public.notifications", "notifications");
   });
 
   await readable("own team read and mark read", own);

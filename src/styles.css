@@ -2,10 +2,24 @@
 @source "../src";
 @import "tw-animate-css";
 
+@font-face {
+  font-family: "DM Sans";
+  src: url("/fonts/dm-sans.ttf") format("truetype");
+  font-weight: 100 1000;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Plus Jakarta Sans";
+  src: url("/fonts/plus-jakarta-sans.ttf") format("truetype");
+  font-weight: 200 800;
+  font-display: swap;
+}
+
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
-  --font-sans: "Inter", "Geist", "SF Pro Display", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "DM Sans", system-ui, sans-serif;
+  --font-display: "Plus Jakarta Sans", "DM Sans", system-ui, sans-serif;
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -56,7 +70,7 @@
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
-  --background: oklch(0.975 0.014 250);
+  --background: #f0f7ff;
   --foreground: oklch(0.2 0.015 250);
   --card: oklch(0.995 0.006 250);
   --card-foreground: oklch(0.2 0.015 250);
@@ -96,7 +110,7 @@
 }
 
 .dark {
-  --background: oklch(0.19 0.005 260);
+  --background: #121417;
   --foreground: oklch(0.92 0.005 250);
   --card: oklch(0.235 0.006 260);
   --card-foreground: oklch(0.92 0.005 250);
@@ -139,6 +153,15 @@
   * {
     border-color: var(--color-border);
   }
+  h1, h2, h3 {
+    font-family: var(--font-display);
+    letter-spacing: -0.02em;
+    text-wrap: balance;
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
   html {
     -webkit-tap-highlight-color: transparent;
   }
@@ -151,7 +174,7 @@
     background-color: var(--color-background);
     color: var(--color-foreground);
     font-family: var(--font-sans);
-    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    font-optical-sizing: auto;
     -webkit-font-smoothing: antialiased;
   }
 }
@@ -200,4 +223,54 @@
     animation-delay: 0s;
     animation-timing-function: ease-out;
   }
+}
+
+@layer components {
+  .page-heading {
+    @apply font-display text-[1.3125rem] sm:text-[1.75rem] font-bold leading-tight wrap-anywhere;
+  }
+
+  .nav-tab {
+    @apply relative flex h-16 min-w-0 flex-1 flex-col items-center justify-center gap-1 text-xs sm:text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground motion-reduce:transition-none lg:w-[clamp(4.25rem,6.2vw,5.5rem)] lg:flex-none;
+  }
+  nav[aria-label="Messages"] .nav-tab {
+    @apply h-11 w-11 flex-none;
+  }
+  .nav-selected {
+    @apply text-primary;
+  }
+  .nav-tab.nav-selected::after {
+    content: "";
+    @apply absolute inset-x-2 bottom-0 h-[3px] rounded-full bg-primary;
+  }
+  .nav-row {
+    @apply flex min-h-12 w-full items-center gap-3 rounded-xl px-2 font-medium hover:bg-muted;
+  }
+  .nav-row svg {
+    @apply size-5 shrink-0;
+  }
+}
+
+@media (width < 64rem) {
+  .mini-timer + main {
+    padding-bottom: calc(10rem + env(safe-area-inset-bottom));
+  }
+}
+
+.app-shell:has([data-focus-mode]) {
+  > header, > nav {
+    display: none;
+  }
+  > main {
+    display: grid;
+    align-items: center;
+    padding-block: calc(1rem + env(safe-area-inset-top)) calc(1rem + env(safe-area-inset-bottom));
+  }
+  [data-focus-mode] {
+    width: 100%;
+  }
+}
+
+.mini-timer + main .home-timer {
+  display: none;
 }

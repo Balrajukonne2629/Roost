@@ -1,0 +1,32 @@
+<resources>
+    <string name="selector_label">Subject selector · Phase 1</string>
+    <string name="selector_description">Browse samples and tap to select. Change the mode or sample count on the right.</string>
+    <string name="selector_empty">No subjects</string>
+    <string name="selector_mode">%1$s ↻</string>
+    <string name="selector_count">%1$d rows</string>
+    <string name="selector_one">1 row</string>
+    <string name="selector_selected">✓  %1$s</string>
+    <string name="selector_change_mode">%1$s. Tap to change selector mode.</string>
+    <string name="selector_change_count">%1$d subjects. Tap to change sample count.</string>
+    <style name="SelectorText">
+        <item name="android:gravity">center</item>
+        <item name="android:paddingHorizontal">5dp</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:textColor">@color/selector_muted</item>
+    </style>
+    <style name="SelectorText.Picked">
+        <item name="android:textSize">15sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textColor">@color/selector_ink</item>
+        <item name="android:background">@drawable/selector_highlight</item>
+    </style>
+    <style name="SelectorText.Control">
+        <item name="android:paddingHorizontal">1dp</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textColor">@color/widget_fg</item>
+        <item name="android:background">@drawable/selector_control</item>
+    </style>
+</resources>

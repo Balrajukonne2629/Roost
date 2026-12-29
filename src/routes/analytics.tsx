@@ -5,7 +5,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { MemberBadge } from "@/components/member-badge";
 import { useAuth } from "@/hooks/use-auth";
 import { useProfile } from "@/hooks/use-profile";
-import { useSessions } from "@/hooks/use-sessions";
+import { useSessionMetrics } from "@/hooks/use-sessions";
 import { useTeam } from "@/hooks/use-team";
 import { useTeamAnalytics } from "@/hooks/use-team-analytics";
 import { useTeamProfiles } from "@/hooks/use-team-profiles";
@@ -22,7 +22,7 @@ function AnalyticsPage() {
   const { team, isLoading: teamLoading } = useTeam(user?.id, user?.email);
   const { getMember } = useTeamProfiles(team?.id, user?.id);
   const { profile } = useProfile(user?.id);
-  const { sessions } = useSessions(user?.id, team?.id);
+  const { sessions, error: sessionError, isLoading: sessionLoading } = useSessionMetrics(user?.id);
   const timeZone = profile?.timezone || "UTC";
   const { summary, feed, isLoading, error } = useTeamAnalytics(team?.id, timeZone);
 
@@ -31,7 +31,8 @@ function AnalyticsPage() {
     [sessions, timeZone]
   );
 
-  if (loading || teamLoading) return <p role="status">Loading analytics…</p>;
+  if (sessionError) return <p role="alert">{sessionError.message}</p>;
+  if (loading || teamLoading || sessionLoading) return <p role="status">Loading analytics…</p>;
   if (!user || !team) {
     return (
       <div className="mx-auto max-w-lg rounded-xl border border-border bg-card p-5">
@@ -47,6 +48,7 @@ function AnalyticsPage() {
 
   return (
     <div className="mx-auto max-w-3xl space-y-4">
+      <h1 className="page-heading">Analytics</h1>
       <Tabs defaultValue="wellbeing">
         <TabsList>
           <TabsTrigger value="wellbeing">Personal Wellbeing</TabsTrigger>

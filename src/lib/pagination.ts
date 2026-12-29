@@ -1,3 +1,13 @@
+export async function collectPages<T>(read: (from: number, to: number) => Promise<T[]>) {
+  const result: T[] = [];
+  const size = 500;
+  for (;;) {
+    const page = await read(result.length, result.length + size - 1);
+    result.push(...page);
+    if (page.length < size) return result;
+  }
+}
+
 export function getNextCursor<T>(
   page: readonly T[],
   pageSize: number,

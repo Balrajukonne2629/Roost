@@ -4,7 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.util.Log
-import androidx.work.*
+import android.os.PersistableBundle
 import org.json.JSONObject
 import java.io.IOException
 import java.util.UUID
@@ -28,7 +28,11 @@ internal object WidgetSync {
             if (intent.dataString != store.target() || team.isBlank() || store.pending != null) return
             val start = intent.action == "START"
             val online = context.online()
-            val action = TimerCommand.accept(start, online, row != null, false)
+            val transition = TimerCommand.transition(intent.action, row?.optString("state"))
+            val action = when (intent.action) {
+                "START", "STOP" -> TimerCommand.accept(start, online, row != null, false)
+                else -> transition
+            }
             when {
                 intent.action == "SUBJECT" && row == null -> {
                     val choices = listOf("Focus", "DBMS", "OS")
@@ -36,15 +40,15 @@ internal object WidgetSync {
                     store.state.put("subject", choices[(index + 1) % choices.size])
                     store.save("")
                 }
-                start && !online -> store.save("Offline - reconnect to start")
-                action != null && intent.action in listOf("START", "STOP") -> {
+                transition != null && !online && !store.local -> store.save("Reconnect to change the timer")
+                action != null -> {
                     val command = TimerCommand(action, user, row?.getString("team_id") ?: team,
                         row?.getString("session_id") ?: UUID.randomUUID().toString(),
                         row?.getString("subject") ?: store.state.optString("subject", "Focus"),
                         row?.getInt("seq") ?: 0, System.currentTimeMillis())
-                    store.queue(command)
-                    Log.i("StudyTimer", "Pending ${command.action} seq=${command.seq}")
-                    schedule(context, command)
+                    if (action == Action.LOCAL_START || store.local) store.changeLocal(command)
+                    else store.queue(command)
+                    store.pending?.let { schedule(context, it) }
                 }
             }
         }
@@ -52,31 +56,23 @@ internal object WidgetSync {
     }
 
     private fun schedule(context: Context, command: TimerCommand) {
-        if (command.action == Action.OFFLINE_STOP) return
-        val work = OneTimeWorkRequestBuilder<TimerWorker>()
-            .setInputData(workDataOf("owner" to command.owner, "session" to command.session,
-                "instant" to command.at, "action" to command.action.name))
-        if (command.action != Action.START) work.setConstraints(
-            Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
-        WorkManager.getInstance(context).enqueueUniqueWork(
-            "study-${command.action}-${command.session}-${command.at}", ExistingWorkPolicy.KEEP, work.build())
+        WidgetJobService.enqueue(context, command.owner, command)
     }
 }
 
-class TimerWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
-    private val ctx = applicationContext
+internal class TimerWorker(private val ctx: Context, private val inputData: PersistableBundle) {
     private val lock = RoostWidgetStore.lock
 
-    override fun doWork(): Result {
-        val user = inputData.getString("owner") ?: return Result.failure()
+    fun doWork(): JobOutcome {
+        val user = inputData.getString("owner") ?: return JobOutcome.DONE
         val owner = NativeSession.owner(ctx)
         val command = synchronized(lock) {
             val store = RoostWidgetStore(ctx, user)
-            val pending = store.pending ?: return Result.success()
+            val pending = store.pending ?: return JobOutcome.DONE
             if (pending.session != inputData.getString("session") ||
                 pending.at != inputData.getLong("instant", 0) ||
                 pending.action.name != inputData.getString("action") ||
-                store.state.optBoolean("conflict")) return Result.success()
+                store.state.optBoolean("conflict")) return JobOutcome.DONE
             pending
         }
         fun update(change: (RoostWidgetStore) -> Unit) = synchronized(lock) {
@@ -91,14 +87,31 @@ class TimerWorker(context: Context, params: WorkerParameters) : Worker(context, 
             Log.w("StudyTimer", "Conflict ${command.action} seq=${command.seq}")
         }
         try {
-            if (owner.current?.user != user) return Result.success()
+            if (owner.current?.user != user) return JobOutcome.DONE
             val token = owner.requireLogin(user, System.currentTimeMillis() / 1000).access
             val attempt = synchronized(lock) {
                 val store = RoostWidgetStore(ctx, user)
                 command.attempt(owner.current?.user, System.currentTimeMillis(), ctx.online(),
                     store.state.optBoolean("sent"))
             }
-            if (attempt == Attempt.WAIT_FOR_LOGIN || attempt == Attempt.HOLD) return Result.success()
+            if (attempt == Attempt.WAIT_FOR_LOGIN) return JobOutcome.DONE
+            if (command.action == Action.SAVE_LOCAL) {
+                val row = synchronized(lock) {
+                    val store = RoostWidgetStore(ctx, user)
+                    if (store.pending != command || !store.local) return JobOutcome.DONE
+                    requireNotNull(store.active)
+                }
+                try {
+                    saveLocalHistory(command, row, token)
+                } catch (e: ApiFailure) {
+                    if (e.status != 401) throw e
+                    owner.requireLogin(user, System.currentTimeMillis() / 1000, token)
+                    return JobOutcome.RETRY
+                }
+                update { it.confirmStop(command.session) }
+                DailyWidgets.refresh(ctx)
+                return JobOutcome.DONE
+            }
             val start = command.action == Action.START
             val reconcile = attempt == Attempt.RECONCILE
             val args = JSONObject().put("p_session_id", command.session)
@@ -111,51 +124,78 @@ class TimerWorker(context: Context, params: WorkerParameters) : Worker(context, 
                 }
                 else -> {
                     args.put("p_expected_seq", command.seq)
-                    "stop_session"
+                    when (command.action) {
+                        Action.BREAK -> "take_break"
+                        Action.RESUME -> "resume_session"
+                        else -> {
+                            command.offlineAt?.let { args.put("p_offline_at", it) }
+                            "stop_session"
+                        }
+                    }
                 }
             }
             val result = try {
-                LocalApi.request("/rest/v1/rpc/$rpc", if (reconcile) JSONObject() else args, token)
+                try {
+                    LocalApi.request("/rest/v1/rpc/$rpc", if (reconcile) JSONObject() else args, token)
+                } catch (e: ApiFailure) {
+                    if (!reconcile || e.code != "PGRST202") throw e
+                    LocalApi.request("/rest/v1/rpc/heartbeat_session", args, token)
+                }
             } catch (e: ApiFailure) {
                 if (e.status != 401) throw e
                 owner.requireLogin(user, System.currentTimeMillis() / 1000, token)
-                return Result.retry()
+                return JobOutcome.RETRY
             }
-            if (start) {
-                val row = if (result.isBlank() || result.trim() == "null") null else JSONObject(result)
-                if (row != null && row.getString("user_id") != user) return Result.failure()
+            if (start || command.action == Action.BREAK || command.action == Action.RESUME) {
+                val row = if (result.isBlank() || result.trim() == "null") null
+                    else JSONObject(result).takeUnless { it.isNull("session_id") }
+                if (row != null && row.getString("user_id") != user) { conflict(); return JobOutcome.DONE }
                 val matched = row?.optString("session_id") == command.session &&
                     row.optString("team_id") == command.team
+                if (!start) {
+                    val expected = if (command.action == Action.BREAK) "break" else "studying"
+                    if (row != null && (!matched || row.getInt("seq") != command.seq + 1 ||
+                        row.getString("state") != expected)) {
+                        conflict()
+                    } else {
+                        update { it.complete(row) }
+                        if (row == null) DailyWidgets.refresh(ctx)
+                    }
+                    return JobOutcome.DONE
+                }
                 if (!matched && !reconcile) {
                     conflict()
-                    return Result.success()
+                    return JobOutcome.DONE
                 }
                 update { it.complete(row, if (matched) "" else "Start unconfirmed - check app") }
                 Log.i("StudyTimer", if (matched) "Start confirmed" else "Start unconfirmed")
             } else {
                 if (result.trim() != "\"${command.session}\"") {
                     conflict()
-                    return Result.success()
+                    return JobOutcome.DONE
                 }
-                update { it.complete(null) }
+                update { it.confirmStop(command.session) }
+                DailyWidgets.refresh(ctx)
                 Log.i("StudyTimer", "Stop confirmed seq=${command.seq}")
             }
-            return Result.success()
+            return JobOutcome.DONE
         } catch (_: LoginRequired) {
             Log.i("StudyTimer", "Pending - sign in required")
-            return Result.success()
+            return JobOutcome.DONE
         } catch (e: IOException) {
             if (e is ApiFailure && e.status in 400..499 && e.status !in listOf(408, 429) && e.code != "40001") {
                 if (command.action == Action.START) {
                     update { it.complete(null, "Start rejected - check app") }
+                } else if (command.action == Action.BREAK || command.action == Action.RESUME) {
+                    update { it.complete(it.active, "Timer changed - open Roost") }
                 } else conflict()
-                return Result.success()
+                return JobOutcome.DONE
             }
             Log.i("StudyTimer", "Retry pending ${command.action}")
-            return Result.retry()
+            return JobOutcome.RETRY
         } catch (_: Exception) {
             conflict()
-            return Result.failure()
+            return JobOutcome.DONE
         } finally {
             RoostWidgetUpdater.updateAll(ctx)
         }
@@ -163,5 +203,8 @@ class TimerWorker(context: Context, params: WorkerParameters) : Worker(context, 
 }
 
 class RoostWidgetBootReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) = WidgetSync.restore(context)
+    override fun onReceive(context: Context, intent: Intent) {
+        WidgetSync.restore(context)
+        DailyWidgets.refresh(context)
+    }
 }

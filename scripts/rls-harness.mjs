@@ -45,6 +45,21 @@ export async function asUser(client, userId, fn, extraClaims = {}) {
   }
 }
 
+// A denied SELECT can stop at table privileges or reach RLS and return no rows.
+export async function expectNoRead(client, sql, table) {
+  await client.query("savepoint private_read");
+  try {
+    const { rows } = await client.query(sql);
+    assert.deepEqual(rows, [], "Unexpected visible rows in " + table);
+  } catch (error) {
+    await client.query("rollback to private_read");
+    assert.equal(error.code, "42501");
+    assert.match(error.message, new RegExp("permission denied for table " + table + "$"));
+  } finally {
+    await client.query("release private_read");
+  }
+}
+
 export async function expectThrows(client, fn, label, expected = {}) {
   await client.query("savepoint sp_err");
   let caught = null;

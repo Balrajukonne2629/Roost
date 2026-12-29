@@ -19,10 +19,14 @@ import javax.crypto.spec.GCMParameterSpec
 internal class ApiFailure(val status: Int, val code: String) : IOException()
 
 internal object LocalApi {
-    const val url = "http://127.0.0.1:54321"
+    val url = BuildConfig.SPIKE_URL.also {
+        check((BuildConfig.DEBUG && it == "http://127.0.0.1:54321") ||
+            it.matches(Regex("""https://[a-z0-9]+\.supabase\.co""")))
+    }
 
     fun request(path: String, body: JSONObject, access: String? = null, method: String = "POST"): String {
-        check(BuildConfig.DEBUG && BuildConfig.SPIKE_KEY.isNotBlank())
+        check(BuildConfig.SPIKE_KEY.isNotBlank())
+        check(!path.startsWith("/rest/") || !access.isNullOrBlank())
         val http = URL(url + path).openConnection() as HttpURLConnection
         try {
             http.instanceFollowRedirects = false
@@ -32,8 +36,10 @@ internal object LocalApi {
             http.setRequestProperty("apikey", BuildConfig.SPIKE_KEY)
             http.setRequestProperty("Content-Type", "application/json")
             if (access != null) http.setRequestProperty("Authorization", "Bearer $access")
-            http.doOutput = true
-            http.outputStream.use { it.write(body.toString().toByteArray()) }
+            if (method != "GET") {
+                http.doOutput = true
+                http.outputStream.use { it.write(body.toString().toByteArray()) }
+            }
             val status = http.responseCode
             if (status !in 200..299) {
                 val error = http.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
@@ -58,7 +64,8 @@ internal fun JSONObject.login(remember: Boolean): Login {
 }
 
 private class Vault(context: Context) {
-    private val file = AtomicFile(File(context.noBackupFilesDir, "widget-login-v1"))
+    private val file = AtomicFile(File(context.noBackupFilesDir,
+        if (LocalApi.url == "http://127.0.0.1:54321") "widget-login-v1" else "widget-login-" + URL(LocalApi.url).host))
     private val alias = "roost-local-session"
     private fun key(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
