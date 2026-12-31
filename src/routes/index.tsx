@@ -100,8 +100,8 @@ function DashboardPage() {
           </section>
         )
       )}
-      <div className="grid gap-3 sm:gap-3.5 sm:grid-cols-2">
-        <section className="rounded-2xl border border-primary/20 bg-primary/10 p-3 sm:p-4">
+      <div className="grid sm:grid-cols-2 sm:gap-x-5">
+        <section className="py-3">
           <div className="flex flex-wrap items-center justify-between gap-1">
             <h2 className="text-base sm:text-lg font-semibold">Today’s focus</h2>
             <Link to="/history" className="text-[0.8125rem] sm:text-sm font-semibold text-primary hover:underline">
@@ -125,7 +125,7 @@ function DashboardPage() {
             </>
           )}
         </section>
-        <section className="rounded-2xl border bg-card p-3 sm:p-4">
+        <section className="border-t py-3 sm:border-t-0">
           <h2 className="text-base sm:text-lg font-semibold">Weekly goal</h2>
           {sessLoading ? (
             <Skeleton className="mt-2 h-10 w-28" />
@@ -147,7 +147,7 @@ function DashboardPage() {
         {team && (
           <>
             <OpenTasks teamId={team.id} userId={user.id} />
-            <section className="min-w-0 rounded-2xl border bg-card p-3 sm:p-4">
+            <section className="min-w-0 border-t py-3">
               <div className="flex items-center justify-between">
                 <h2 className="text-base sm:text-lg font-semibold">Team now</h2>
                 <Link to="/team" className="text-[0.8125rem] sm:text-sm font-semibold text-primary hover:underline">
@@ -168,7 +168,7 @@ function DashboardPage() {
         )}
       </div>
       {!sessError && (
-        <section className="rounded-2xl border bg-card p-3 sm:p-4">
+        <section className="border-t pt-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-base sm:text-lg font-semibold">Weekly activity</h2>
             {team && (
@@ -197,7 +197,7 @@ function OpenTasks({ teamId, userId }: { teamId: string; userId: string }) {
   const { tasks, isLoading } = useTasks(teamId, userId);
   const open = tasks.filter((task) => !task.parent_id && task.status !== "done").slice(0, 3);
   return (
-    <section className="min-w-0 rounded-2xl border bg-card p-3 sm:p-4">
+    <section className="min-w-0 border-t py-3">
       <div className="flex items-center justify-between">
         <h2 className="text-base sm:text-lg font-semibold">Open tasks</h2>
         <Link to="/tasks" className="text-[0.8125rem] sm:text-sm font-semibold text-primary hover:underline">

@@ -3,6 +3,9 @@ import { useEffect, useState } from "react";
 import type { LiveStatusRow } from "@/lib/live-status";
 import { getSupabase, isSupabaseConfigured } from "@/lib/supabase";
 
+// Home and Timer can overlap while the previous channel is unsubscribing.
+let liveSubscription = 0;
+
 export function useLiveStatus(teamId: string | undefined) {
   const qc = useQueryClient();
   const enabled = isSupabaseConfigured() && Boolean(teamId);
@@ -29,7 +32,7 @@ export function useLiveStatus(teamId: string | undefined) {
     if (!enabled || !teamId) return;
     let disposed = false;
     const channel = getSupabase()
-      .channel(`live-status-${teamId}`)
+      .channel(`live-status-${teamId}-${++liveSubscription}`)
       .on(
         "postgres_changes",
         {

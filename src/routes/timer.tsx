@@ -18,6 +18,7 @@ import { useTeamProfiles } from "@/hooks/use-team-profiles";
 import { useTeamSelection } from "@/hooks/use-team";
 import { useTimer, type SessionSummary } from "@/hooks/use-timer";
 import { notifyUser } from "@/lib/notifications";
+import { editCheckpoint } from "@/lib/checkpoint";
 import { computeTimerSnapshot } from "@/lib/timer-machine";
 
 export const Route = createFileRoute("/timer")({
@@ -40,7 +41,8 @@ function TimerPage() {
   const [focusedSession, setFocusedSession] = useState<string | null>(null);
   const focused = focusedSession !== null && focusedSession === state.sessionId && state.status !== "idle";
   const [subject, setSubject] = useState("");
-  const [checkpointMin, setCheckpointMin] = useState(30);
+  const [checkpoint, setCheckpoint] = useState(() => editCheckpoint(30, "30"));
+  const checkpointMin = checkpoint.minutes;
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [summary, setSummary] = useState<SessionSummary | null>(null);
   const [manualOpen, setManualOpen] = useState(false);
@@ -292,28 +294,45 @@ function TimerPage() {
           </div>
         )}
 
-        <div hidden={focused} className="flex flex-wrap items-center gap-2 border-t border-border pt-3 text-sm">
-          <span className="text-muted-foreground">Checkpoint:</span>
-          {[15, 30, 45, 60].map((m) => (
-            <Button
-              key={m}
-              type="button"
-              size="sm"
-              variant={checkpointMin === m ? "default" : "outline"}
-              onClick={() => setCheckpointMin(m)}
-            >
-              {m}m
-            </Button>
-          ))}
-          <Input
-            type="number"
-            min={1}
-            max={360}
-            aria-label="Custom checkpoint minutes"
-            className="w-20"
-            value={checkpointMin}
-            onChange={(e) => setCheckpointMin(Math.max(1, Number(e.target.value) || 1))}
-          />
+        <div hidden={focused} className="border-t border-border pt-3 text-sm">
+          <div className="grid max-w-sm grid-cols-4 items-center gap-1.5 min-[360px]:grid-cols-[repeat(4,minmax(48px,1fr))_72px]">
+            <div className="col-span-4 text-muted-foreground">Checkpoint:</div>
+            <Label htmlFor="checkpoint" className="min-[360px]:col-start-5 min-[360px]:row-start-1 min-[360px]:text-center">
+              Custom
+            </Label>
+            {[15, 30, 45, 60].map((m) => (
+              <Button
+                key={m}
+                type="button"
+                size="sm"
+                className="order-first row-start-2 h-12 min-w-12 px-0"
+                aria-pressed={checkpointMin === m}
+                variant={checkpointMin === m ? "default" : "outline"}
+                onClick={() => setCheckpoint(editCheckpoint(m, String(m)))}
+              >
+                {m}m
+              </Button>
+            ))}
+            <Input
+              id="checkpoint"
+              type="number"
+              min={1}
+              max={360}
+              aria-label="Custom checkpoint minutes"
+              aria-invalid={checkpoint.invalid}
+              aria-describedby={checkpoint.invalid ? "checkpoint-error" : undefined}
+              className="col-span-3 h-12 min-w-12 px-1 text-center min-[360px]:col-span-1"
+              value={checkpoint.draft}
+              onChange={(e) => setCheckpoint(editCheckpoint(checkpointMin, e.target.value))}
+              onBlur={() => setCheckpoint(editCheckpoint(checkpointMin, checkpoint.draft, true))}
+              onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+            />
+          </div>
+          {checkpoint.invalid && (
+            <p id="checkpoint-error" role="alert" className="mt-2 text-destructive">
+              Enter a whole number from 1 to 360 minutes. The checkpoint is still {checkpointMin}m.
+            </p>
+          )}
         </div>
       </section>
 

@@ -108,6 +108,9 @@ export function useVault(teamId: string | undefined, userId: string | undefined)
 
   return {
     items: flattenPages(query.data?.pages),
+    isLoading: query.isLoading,
+    isError: query.isError,
+    retry: query.isFetchNextPageError ? query.fetchNextPage : query.refetch,
     hasMore: query.hasNextPage,
     isFetchingMore: query.isFetchingNextPage,
     loadMore: () => query.fetchNextPage(),

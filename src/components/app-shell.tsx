@@ -2,6 +2,7 @@ import { formatDuration } from "@/components/timer-duration";
 import { computeTimerSnapshot } from "@/lib/timer-machine";
 import { Link, useRouterState } from "@tanstack/react-router";
 import {
+  Folder,
   BarChart3,
   Bell,
   Calendar,
@@ -42,12 +43,15 @@ import { useTimer } from "@/hooks/use-timer";
 import { useTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
-const primary = [
+const [home, timer, tasks, calendar] = [
   { to: "/", label: "Home", icon: Home },
   { to: "/timer", label: "Timer", icon: Clock },
   { to: "/tasks", label: "Tasks", icon: CheckSquare },
   { to: "/calendar", label: "Calendar", icon: Calendar },
 ] as const;
+
+const primary = [home, timer, tasks, calendar] as const;
+const mobilePrimary = [timer, tasks, home, calendar] as const;
 
 const messages = [
   { to: "/chat", label: "Chat", icon: MessageSquare },
@@ -61,10 +65,16 @@ const groups = [
       { to: "/sessions", label: "Sessions & Goals", icon: ListChecks },
       { to: "/analytics", label: "Analytics", icon: BarChart3 },
       { to: "/history", label: "Study History", icon: History },
+      { to: "/hive", label: "Hive", icon: Sparkles },
     ],
   },
-  { title: "Intelligence", items: [{ to: "/hive", label: "Hive", icon: Sparkles }] },
-  { title: "Collaboration", items: [{ to: "/team", label: "Team", icon: Users }] },
+  {
+    title: "Collaboration",
+    items: [
+      { to: "/team", label: "Team", icon: Users },
+      { to: "/vault", label: "Vault", icon: Folder },
+    ],
+  },
 ] as const;
 
 const secondary = groups.map((group) => group.items).flat();
@@ -76,7 +86,7 @@ const titles: Record<string, string> = {
   "/profile": "Profile",
   "/settings": "Settings",
   "/timer": "Focus Timer",
-  "/chat": "Team Chat & Vault",
+  "/chat": "Team Chat",
   "/notifications": "Notifications",
   "/hive": "Hive Intelligence",
 };
@@ -101,7 +111,7 @@ function NavDrawer({
       <Drawer.Trigger
         aria-label={title}
         className={cn(
-          more ? "nav-tab" : "touch-target grid place-items-center rounded-full",
+          more ? "nav-tab" : "size-12 grid place-items-center rounded-full",
           (active || open) && "nav-selected"
         )}
       >
@@ -116,16 +126,16 @@ function NavDrawer({
             more ? "right-0 lg:top-[calc(4rem+env(safe-area-inset-top))]" : "left-0"
           )}
         >
-          <div className="flex items-center justify-between border-b px-4 py-2">
+          <div className="flex items-center justify-between border-b px-4 py-1">
             <Drawer.Title className="text-xl font-bold">{title}</Drawer.Title>
             <Drawer.Close
               aria-label="Close"
-              className="touch-target grid place-items-center rounded-lg hover:bg-muted"
+              className="size-12 grid place-items-center rounded-lg hover:bg-muted"
             >
               <X size={20} />
             </Drawer.Close>
           </div>
-          <div className="touch-scrolling overflow-y-auto p-4">
+          <div className="touch-scrolling overflow-y-auto px-4 py-3">
             {children(() => setOpen(false))}
           </div>
         </Drawer.Content>
@@ -185,11 +195,11 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { user, loading, signOut } = useAuth();
   const selection = useTeamSelection(user?.id);
   const teamId = selection.team?.id;
-  const needsTeam = ["/analytics", "/team", "/tasks", "/chat", "/calendar", "/onboarding"].includes(
+  const needsTeam = ["/analytics", "/team", "/tasks", "/chat", "/vault", "/calendar", "/onboarding"].includes(
     pathname
   );
   // Close team-specific forms on a switch so a draft cannot be sent to the wrong team.
-  const resetForms = ["/team", "/tasks", "/chat", "/calendar", "/sessions"].includes(pathname);
+  const resetForms = ["/team", "/tasks", "/chat", "/vault", "/calendar", "/sessions"].includes(pathname);
   const { theme, toggle } = useTheme();
   const { profile } = useProfile(user?.id);
   const { getMember } = useTeamProfiles(teamId, user?.id);
@@ -207,7 +217,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   }, [pageTitle]);
 
   const profileMenu = (close: () => void) => (
-    <div className="space-y-2">
+    <div>
       <div className="flex items-center gap-3 pb-2">
         <MemberAvatar member={account} size="md" />
         <div className="min-w-0">
@@ -215,7 +225,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <p className="truncate text-sm text-muted-foreground">{selection.team?.name}</p>
         </div>
       </div>
-      <Button asChild variant="outline" className="w-full border-primary text-primary">
+      <Button asChild variant="outline" className="mb-1 h-12 w-full border-primary text-primary">
         <Link to={user ? "/profile" : "/auth"} onClick={close}>
           {user ? "View profile" : "Sign in"}
         </Link>
@@ -232,7 +242,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       </button>
       {user && (
         <button
-          className="nav-row"
+          className="nav-row mt-1 rounded-none border-t"
           onClick={() => {
             close();
             void signOut()
@@ -276,7 +286,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     >
       {(close) =>
         groups.map((group) => (
-          <section key={group.title} className="mb-4 border-b pb-3 last:border-0">
+          <section key={group.title} className="first:mb-2 first:border-b first:pb-2">
             <h3 className="mb-1 px-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
               {group.title}
             </h3>
@@ -339,7 +349,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               {pathname === "/timer" ? pageTitle : (selection.team?.name ?? pageTitle)}
             </span>
           )}
-          {teamId && (
+          {teamId && pathname !== "/chat" && (
             <button
               aria-label="Search team"
               onClick={() => setSearchOpen(true)}
@@ -377,7 +387,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </nav>
         </div>
       </header>
-      {teamId && (
+      {teamId && pathname !== "/chat" && (
         <ResponsiveSheet
           key={teamId}
           open={searchOpen}
@@ -415,7 +425,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         aria-label="Mobile navigation"
         className="pb-safe fixed inset-x-0 bottom-0 z-30 flex justify-around border-t bg-card lg:hidden"
       >
-        {tabs(primary)}
+        {tabs(mobilePrimary)}
         {more}
       </nav>
     </div>

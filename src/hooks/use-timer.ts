@@ -10,6 +10,9 @@ import { canOfferPhoneTimer, changeLocalTimer, refreshDailyWidgets, stopWidgetTi
 
 export type SessionSummary = Awaited<ReturnType<typeof savedSummary>>;
 
+// A route change can mount the next timer before async channel removal finishes.
+let timerSubscription = 0;
+
 export function useTimer(userId: string | undefined, teamId: string | undefined) {
   const qc = useQueryClient();
   const enabled = isSupabaseConfigured() && Boolean(userId);
@@ -74,7 +77,7 @@ export function useTimer(userId: string | undefined, teamId: string | undefined)
     };
     // Events only invalidate the snapshot. Always read through the owner's RPC.
     const client = getSupabase();
-    const channel = client.channel(`active-session-${userId}`)
+    const channel = client.channel(`active-session-${userId}-${++timerSubscription}`)
       .on("postgres_changes", {
         event: "*", schema: "public", table: "active_sessions", filter: `user_id=eq.${userId}`,
       }, event => {

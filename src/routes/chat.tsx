@@ -9,17 +9,14 @@ import { Textarea } from "@/components/ui/textarea";
 import { MemberBadge } from "@/components/member-badge";
 import { useAuth } from "@/hooks/use-auth";
 import { useChat } from "@/hooks/use-chat";
-import { TeamSearch } from "@/components/team-search";
 import { useTeam } from "@/hooks/use-team";
 import { useTeamProfiles } from "@/hooks/use-team-profiles";
-import { useVault } from "@/hooks/use-vault";
-import { parseSafeHttpUrl } from "@/lib/safe-url";
 
 export const Route = createFileRoute("/chat")({
-  component: ChatAndCollabPage,
+  component: ChatPage,
 });
 
-function ChatAndCollabPage() {
+function ChatPage() {
   const { user } = useAuth();
   const { team, isAdmin } = useTeam(user?.id, user?.email);
   const { getMember } = useTeamProfiles(team?.id, user?.id);
@@ -36,21 +33,10 @@ function ChatAndCollabPage() {
     togglePin,
     createAnnouncement,
   } = useChat(team?.id, user?.id);
-  const {
-    items: vaultItems,
-    hasMore: hasMoreVault,
-    isFetchingMore: isFetchingMoreVault,
-    loadMore: loadMoreVault,
-    createItem,
-    openItem,
-    deleteItem,
-  } = useVault(team?.id, user?.id);
 
   const [msg, setMsg] = useState("");
   const [annTitle, setAnnTitle] = useState("");
   const [annBody, setAnnBody] = useState("");
-  const [vTitle, setVTitle] = useState("");
-  const [vUrl, setVUrl] = useState("");
 
   if (!user || !team) {
     return (
@@ -65,13 +51,11 @@ function ChatAndCollabPage() {
 
   return (
     <div className="mx-auto max-w-3xl space-y-4">
-      <h1 className="page-heading">Team Chat & Vault</h1>
+      <h1 className="page-heading">Team Chat</h1>
       <Tabs defaultValue="chat">
         <TabsList>
           <TabsTrigger value="chat">Chat</TabsTrigger>
           <TabsTrigger value="announcements">Announcements ({announcements.length})</TabsTrigger>
-          <TabsTrigger value="vault">Vault ({vaultItems.length})</TabsTrigger>
-          <TabsTrigger value="search">Search</TabsTrigger>
         </TabsList>
 
         <TabsContent value="chat" className="space-y-3">
@@ -173,89 +157,6 @@ function ChatAndCollabPage() {
               {isFetchingMoreAnnouncements ? "Loading…" : "Load more"}
             </Button>
           )}
-        </TabsContent>
-
-        <TabsContent value="vault" className="space-y-3">
-          <form
-            className="flex flex-wrap gap-2 rounded-xl border border-border bg-card p-4"
-            onSubmit={(e) => {
-              e.preventDefault();
-              const safeUrl = parseSafeHttpUrl(vUrl);
-              if (!safeUrl) {
-                toast.error("URL must start with http:// or https://");
-                return;
-              }
-              void createItem({ kind: "link", title: vTitle, url: safeUrl })
-                .then(() => {
-                  toast.success("Saved to vault");
-                  setVTitle("");
-                  setVUrl("");
-                })
-                .catch((err) => toast.error(err.message));
-            }}
-          >
-            <Input
-              required
-              placeholder="Resource title"
-              className="min-w-40 flex-1"
-              value={vTitle}
-              onChange={(e) => setVTitle(e.target.value)}
-            />
-            <Input
-              required
-              type="url"
-              placeholder="https://…"
-              className="min-w-40 flex-1"
-              value={vUrl}
-              onChange={(e) => setVUrl(e.target.value)}
-            />
-            <Button type="submit">Add link</Button>
-          </form>
-
-          {vaultItems.map((v) => (
-            <div
-              key={v.id}
-              className="flex items-center justify-between gap-2 rounded-xl border border-border bg-card p-4 text-sm"
-            >
-              <div>
-                <div className="font-medium">{v.title}</div>
-                <div className="text-xs text-muted-foreground">{v.folder}</div>
-              </div>
-              <div className="flex gap-2">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => void openItem(v).catch((e) => toast.error(e.message))}
-                >
-                  Open
-                </Button>
-                {(v.uploader_id === user.id || isAdmin) && (
-                  <Button
-                    size="sm"
-                    variant="destructive"
-                    onClick={() => void deleteItem(v.id).catch((e) => toast.error(e.message))}
-                  >
-                    Delete
-                  </Button>
-                )}
-              </div>
-            </div>
-          ))}
-          {hasMoreVault && (
-            <Button
-              size="sm"
-              variant="outline"
-              className="w-full"
-              disabled={isFetchingMoreVault}
-              onClick={() => void loadMoreVault()}
-            >
-              {isFetchingMoreVault ? "Loading…" : "Load more"}
-            </Button>
-          )}
-        </TabsContent>
-
-        <TabsContent value="search" className="space-y-3">
-          <TeamSearch teamId={team?.id} />
         </TabsContent>
       </Tabs>
     </div>
