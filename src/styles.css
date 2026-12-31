@@ -274,3 +274,20 @@
 .mini-timer + main .home-timer {
   display: none;
 }
+
+.app-shell[data-swipe]::before {
+  content: attr(data-swipe);
+  position: fixed;
+  top: 45%;
+  left: var(--reveal);
+  transform: translateX(-50%);
+  text-align: center;
+  color: var(--color-muted-foreground);
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.app-shell[data-swipe] > main {
+  background: var(--color-background);
+  box-shadow: 0 0 18px rgb(0 0 0 / 10%);
+}

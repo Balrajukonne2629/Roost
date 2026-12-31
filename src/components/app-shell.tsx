@@ -28,6 +28,7 @@ import {
 import { useEffect, useState, type ReactNode } from "react";
 import { Drawer } from "vaul";
 import { toast } from "sonner";
+import { usePageSwipe } from "@/hooks/use-page-swipe";
 import { TeamSearch } from "@/components/team-search";
 import { ResponsiveSheet } from "@/components/ui/responsive-sheet";
 import { MemberAvatar } from "@/components/member-badge";
@@ -79,6 +80,8 @@ const groups = [
 
 const secondary = groups.map((group) => group.items).flat();
 const destinations = [...primary, ...messages, ...secondary];
+
+const searchPages = [...destinations, { to: "/profile", label: "Profile" }, { to: "/settings", label: "Settings" }] as const;
 
 const titles: Record<string, string> = {
   "/auth": "Sign In",
@@ -195,6 +198,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { user, loading, signOut } = useAuth();
   const selection = useTeamSelection(user?.id);
   const teamId = selection.team?.id;
+  const mainRef = usePageSwipe(mobilePrimary, pathname, teamId);
+  const showSearch = user && mobilePrimary.some(page => page.to === pathname);
   const needsTeam = ["/analytics", "/team", "/tasks", "/chat", "/vault", "/calendar", "/onboarding"].includes(
     pathname
   );
@@ -308,7 +313,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     </NavDrawer>
   );
   return (
-    <div className="app-shell flex min-h-dvh flex-col bg-background text-foreground">
+    <div className="app-shell flex overflow-x-clip min-h-dvh flex-col bg-background text-foreground">
       <header className="pt-safe sticky top-0 z-30 border-b bg-card">
         <div className="mx-auto flex h-16 max-w-7xl items-center gap-2 px-3 lg:gap-4 lg:px-6">
           <Link
@@ -349,9 +354,9 @@ export function AppShell({ children }: { children: ReactNode }) {
               {pathname === "/timer" ? pageTitle : (selection.team?.name ?? pageTitle)}
             </span>
           )}
-          {teamId && pathname !== "/chat" && (
+          {showSearch && (
             <button
-              aria-label="Search team"
+              aria-label="Search"
               onClick={() => setSearchOpen(true)}
               className="flex h-11 min-w-11 max-w-72 flex-1 items-center gap-2 rounded-xl border bg-background px-3 text-sm text-muted-foreground hover:border-primary"
             >
@@ -387,9 +392,9 @@ export function AppShell({ children }: { children: ReactNode }) {
           </nav>
         </div>
       </header>
-      {teamId && pathname !== "/chat" && (
+      {showSearch && (
         <ResponsiveSheet
-          key={teamId}
+          key={user.id + teamId}
           open={searchOpen}
           onOpenChange={setSearchOpen}
           title="Search"
@@ -400,13 +405,14 @@ export function AppShell({ children }: { children: ReactNode }) {
             </Button>
           }
         >
-          <TeamSearch teamId={teamId} onSelect={() => setSearchOpen(false)} />
+          <TeamSearch pages={searchPages} teamId={teamId} userId={user.id} onSelect={() => setSearchOpen(false)} />
         </ResponsiveSheet>
       )}
       {pathname !== "/timer" && (
         <BackgroundTimer userId={user?.id} teamId={teamId} teams={selection.teams} />
       )}
       <main
+        ref={mainRef}
         key={resetForms ? teamId : undefined}
         className="flex-1 overflow-x-hidden px-4 py-4 pb-[calc(5rem+env(safe-area-inset-bottom))] lg:p-6"
       >
