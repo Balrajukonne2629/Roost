@@ -1,4 +1,8 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useRouter } from "@tanstack/react-router";
+import { App } from "@capacitor/app";
+import { Capacitor } from "@capacitor/core";
+import { useEffect, useRef } from "react";
 import { clearSignedUrlCache } from "@/hooks/use-team-profiles";
 import { getSupabase, isSupabaseConfigured } from "@/lib/supabase";
 
@@ -22,6 +26,8 @@ export const TEAM_SCOPED_QUERY_ROOTS = [
   "team-feed",
   "session-events",
   "vault-items",
+  "search",
+  "search-item",
 ] as const;
 
 export function shouldFetchMyInvites(args: {
@@ -65,6 +71,7 @@ export function selectedMembership<T extends { team_id: string }>(rows: T[], pre
 
 export function useTeamSelection(userId: string | undefined) {
   const qc = useQueryClient();
+  const router = useRouter();
   const enabled = isSupabaseConfigured() && Boolean(userId);
   const preferenceKey = ["preferred-team", userId];
   const storageKey = "roost:preferred-team:" + userId;
@@ -86,7 +93,11 @@ export function useTeamSelection(userId: string | undefined) {
     queryKey: ["membership", userId],
     enabled,
     retry: false,
-    networkMode: "always",
+    networkMode: "online",
+    refetchOnWindowFocus: "always",
+    refetchOnReconnect: "always",
+    refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
     queryFn: async () => {
       const { data, error } = await getSupabase()
         .from("team_members")
@@ -98,7 +109,39 @@ export function useTeamSelection(userId: string | undefined) {
       return data.sort((a, b) => a.team.name.localeCompare(b.team.name));
     },
   });
-  const rows = membershipQuery.data ?? [];
+  // React Query handles visibilitychange and reconnect. Native resume can precede visibility.
+  const refresh = membershipQuery.refetch;
+  useEffect(() => {
+    if (!enabled || !Capacitor.isNativePlatform()) return;
+    const listener = App.addListener("resume", () => {
+      if (navigator.onLine) void refresh({ cancelRefetch: false });
+    });
+    return () => { void listener.then(handle => handle.remove()); };
+  }, [enabled, refresh, userId]);
+
+  const previous = useRef<{ userId: string; ids: string[] } | null>(null);
+  const data = membershipQuery.data;
+  useEffect(() => {
+    if (!userId || !data) {
+      previous.current = null;
+      return;
+    }
+    const prior = previous.current;
+    const ids = data.map(row => row.team_id);
+    previous.current = { userId, ids };
+    if (prior?.userId !== userId) return;
+    const revoked = prior.ids.filter(id => !ids.includes(id));
+    if (!revoked.length) return;
+    for (const id of revoked) {
+      for (const root of TEAM_SCOPED_QUERY_ROOTS) qc.removeQueries({ queryKey: [root, id] });
+    }
+    clearSignedUrlCache();
+    if (!ids.length && router.latestLocation.pathname !== "/onboarding") {
+      void router.navigate({ to: "/onboarding", replace: true });
+    }
+  }, [data, qc, router, userId]);
+
+  const rows = data ?? [];
   const membership = selectedMembership(rows, preference.data);
   const selectTeam = (id: string) => {
     if (!userId || !rows.some(row => row.team_id === id)) return;
@@ -111,8 +154,9 @@ export function useTeamSelection(userId: string | undefined) {
   };
   return {
     membership, team: membership?.team ?? null, teams: rows.map(row => row.team), selectTeam,
-    isLoading: membershipQuery.isLoading, isSuccess: membershipQuery.isSuccess,
-    error: membershipQuery.error, refetch: membershipQuery.refetch,
+    // A refresh error is not evidence that access was revoked.
+    isLoading: membershipQuery.isLoading, isSuccess: data !== undefined,
+    error: data === undefined ? membershipQuery.error : null, refetch: refresh,
   };
 }
 
