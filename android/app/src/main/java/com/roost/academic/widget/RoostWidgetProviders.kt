@@ -67,6 +67,7 @@ internal object RoostWidgetUpdater {
             store == null -> "Sign in required"
             store.pending != null -> (if (store.pending?.isStop == true) "Idle · " else "") +
                 store.state.optString("message")
+            store.state.has("failure") -> store.state.getString("failure")
             store.state.optString("team").isBlank() -> "Select a team in Roost"
             store.state.optString("message").isNotBlank() -> store.state.optString("message")
             RoostWidgetStore.legacy(context, store.user) -> "Old timer unsynced - review"

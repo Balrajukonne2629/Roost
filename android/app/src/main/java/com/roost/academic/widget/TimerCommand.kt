@@ -3,15 +3,46 @@ package com.roost.academic.widget
 internal enum class Action { START, BREAK, RESUME, STOP, OFFLINE_STOP, LOCAL_START, SAVE_LOCAL }
 internal enum class Attempt { SEND, RECONCILE, WAIT_FOR_LOGIN }
 
+internal data class ClockSample(val sent: Long, val received: Long, val serverMs: Long) {
+    val roundTrip get() = received - sent
+
+    companion object {
+        fun measure(read: () -> ClockSample): ClockSample {
+            val first = read()
+            // A cold TLS connection skews the midpoint toward request setup.
+            if (first.roundTrip <= 250) return first
+            return minOf(first, read(), compareBy { it.roundTrip })
+        }
+    }
+}
+
 internal data class TimerCommand(
     val action: Action, val owner: String, val team: String, val session: String,
     val subject: String, val seq: Int, val at: Long
 ) {
     val isStop get() = action == Action.STOP || action == Action.OFFLINE_STOP || action == Action.SAVE_LOCAL
-    val offlineAt get() = if (action == Action.OFFLINE_STOP) java.time.Instant.ofEpochMilli(at).toString() else null
+    val timed get() = isTransition || action == Action.STOP || action == Action.OFFLINE_STOP
+    val offlineAt get() = if (timed) java.time.Instant.ofEpochMilli(at).toString() else null
 
     val isTransition get() = action == Action.BREAK || action == Action.RESUME
-    fun reconcileTransition(code: String) = isTransition && (code == "42501" || code == "22023")
+    fun rejected(status: Int, code: String) = timed && code != "40001" &&
+        (status in 400..499 && status !in listOf(408, 429) || code == "P0001")
+
+    // Translate the original wall time via the offset at the tap. elapsedRealtime
+    // includes suspend and survives process death, but cannot span a reboot.
+    fun serverTap(tapElapsed: Long, tapBoot: Int, boot: Int, sent: Long, received: Long,
+                  serverMs: Long): Long {
+        require(tapBoot >= 0 && boot >= 0)
+        if (tapBoot != boot) {
+            // A Stop may have been queued without a clock sample. Send the
+            // original wall time unchanged so stop_session can validate it.
+            require(action == Action.STOP || action == Action.OFFLINE_STOP)
+            return at
+        }
+        require(tapElapsed in 0..sent && received >= sent)
+        val age = (sent - tapElapsed) + (received - sent) / 2
+        return serverMs - age
+    }
 
     fun attempt(user: String?, now: Long, online: Boolean, sent: Boolean): Attempt = when {
         user != owner -> Attempt.WAIT_FOR_LOGIN

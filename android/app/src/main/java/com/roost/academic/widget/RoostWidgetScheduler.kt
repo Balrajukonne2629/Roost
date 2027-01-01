@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import android.os.PersistableBundle
+import android.os.SystemClock
 import org.json.JSONObject
 import java.io.IOException
 import java.util.UUID
@@ -20,6 +21,8 @@ internal object WidgetSync {
     }
 
     fun tap(context: Context, intent: Intent, receiver: BroadcastReceiver) {
+        val tapped = SystemClock.elapsedRealtime()
+        val wallAtTap = System.currentTimeMillis()
         val user = NativeSession.owner(context).current?.user ?: return restore(context)
         synchronized(RoostWidgetStore.lock) {
             val store = RoostWidgetStore(context, user)
@@ -45,9 +48,10 @@ internal object WidgetSync {
                     val command = TimerCommand(action, user, row?.getString("team_id") ?: team,
                         row?.getString("session_id") ?: UUID.randomUUID().toString(),
                         row?.getString("subject") ?: store.state.optString("subject", "Focus"),
-                        row?.getInt("seq") ?: 0, System.currentTimeMillis())
+                        row?.getInt("seq") ?: 0,
+                        if (start || store.local) System.currentTimeMillis() else wallAtTap)
                     if (action == Action.LOCAL_START || store.local) store.changeLocal(command)
-                    else store.queue(command)
+                    else store.queue(command, tapped)
                     store.pending?.let { WidgetJobService.enqueue(context, user, it, receiver) }
                 }
             }
@@ -79,7 +83,28 @@ internal class TimerWorker(private val ctx: Context, private val inputData: Pers
             val store = RoostWidgetStore(ctx, user)
             if (store.pending == command) change(store)
         }
+        fun reject() {
+            val label = if (command.isStop) "Stop" else if (command.action == Action.BREAK) "Break" else "Resume"
+            val refreshed = runCatching {
+                val token = owner.requireLogin(user, System.currentTimeMillis() / 1000).access
+                val result = LocalApi.request("/rest/v1/rpc/get_active_session", JSONObject(), token)
+                if (result.trim() == "null") null else JSONObject(result).takeUnless { it.isNull("session_id") }
+                    ?.also { require(it.getString("user_id") == user) }
+            }
+            update { store ->
+                val row = refreshed.getOrElse { store.active }
+                val applied = command.isTransition && row?.optString("session_id") == command.session &&
+                    row.optInt("seq") == command.seq + 1 && store.correctedAt != null &&
+                    row.optString("state") == (if (command.action == Action.BREAK) "break" else "studying") &&
+                    runCatching { java.time.Instant.parse(row.getString("state_since")).toEpochMilli() }
+                        .getOrNull() == store.correctedAt
+                if (!applied) store.state.put("failure", if (refreshed.isSuccess) "$label failed" else "$label failed · refresh")
+                if (refreshed.isSuccess && row == null) store.confirmStop(command.session)
+                else store.complete(row)
+            }
+        }
         fun conflict() {
+            if (command.timed) return reject()
             update {
                 it.state.put("conflict", true)
                 it.save("Pending conflict - check app")
@@ -88,7 +113,17 @@ internal class TimerWorker(private val ctx: Context, private val inputData: Pers
         }
         try {
             if (owner.current?.user != user) return JobOutcome.DONE
-            val token = owner.requireLogin(user, System.currentTimeMillis() / 1000).access
+            var token = owner.requireLogin(user, System.currentTimeMillis() / 1000).access
+            fun request(rpc: String, args: JSONObject): String {
+                val path = "/rest/v1/rpc/$rpc"
+                return try {
+                    LocalApi.request(path, args, token)
+                } catch (e: ApiFailure) {
+                    if (e.status != 401) throw e
+                    token = owner.requireLogin(user, System.currentTimeMillis() / 1000, token).access
+                    LocalApi.request(path, args, token)
+                }
+            }
             val attempt = synchronized(lock) {
                 val store = RoostWidgetStore(ctx, user)
                 command.attempt(owner.current?.user, System.currentTimeMillis(), ctx.online(),
@@ -123,47 +158,50 @@ internal class TimerWorker(private val ctx: Context, private val inputData: Pers
                     "start_session"
                 }
                 else -> {
+                    val saved = synchronized(lock) {
+                        val store = RoostWidgetStore(ctx, user)
+                        if (store.pending != command) return JobOutcome.DONE
+                        store.correctedAt
+                    }
+                    val instant = saved ?: run {
+                        val sample = ClockSample.measure {
+                            val sent = SystemClock.elapsedRealtime()
+                            val now = request("widget_clock_ms", JSONObject()).trim().toLong()
+                            ClockSample(sent, SystemClock.elapsedRealtime(), now)
+                        }
+                        synchronized(lock) {
+                            val store = RoostWidgetStore(ctx, user)
+                            if (store.pending != command) return JobOutcome.DONE
+                            store.calibrate(command, sample.sent, sample.received, sample.serverMs)
+                        }
+                    }
                     args.put("p_expected_seq", command.seq)
+                        .put("p_offline_at", command.copy(at = instant).offlineAt)
                     when (command.action) {
                         Action.BREAK -> "take_break"
                         Action.RESUME -> "resume_session"
-                        else -> {
-                            command.offlineAt?.let { args.put("p_offline_at", it) }
-                            "stop_session"
-                        }
+                        else -> "stop_session"
                     }
                 }
             }
-            var staleTransition = false
             val result = try {
-                try {
-                    LocalApi.request("/rest/v1/rpc/$rpc", if (reconcile) JSONObject() else args, token)
-                } catch (e: ApiFailure) {
-                    when {
-                        command.reconcileTransition(e.code) -> {
-                            staleTransition = true
-                            LocalApi.request("/rest/v1/rpc/get_active_session", JSONObject(), token)
-                        }
-                        reconcile && e.code == "PGRST202" ->
-                            LocalApi.request("/rest/v1/rpc/heartbeat_session", args, token)
-                        else -> throw e
-                    }
-                }
+                if (command.timed) request(rpc, args)
+                else LocalApi.request("/rest/v1/rpc/$rpc", if (reconcile) JSONObject() else args, token)
             } catch (e: ApiFailure) {
-                if (e.status != 401) throw e
-                owner.requireLogin(user, System.currentTimeMillis() / 1000, token)
-                return JobOutcome.RETRY
+                when {
+                    reconcile && e.code == "PGRST202" ->
+                        LocalApi.request("/rest/v1/rpc/heartbeat_session", args, token)
+                    !command.timed && e.status == 401 -> {
+                        owner.requireLogin(user, System.currentTimeMillis() / 1000, token)
+                        return JobOutcome.RETRY
+                    }
+                    else -> throw e
+                }
             }
             if (start || command.action == Action.BREAK || command.action == Action.RESUME) {
                 val row = if (result.isBlank() || result.trim() == "null") null
                     else JSONObject(result).takeUnless { it.isNull("session_id") }
                 if (row != null && row.getString("user_id") != user) { conflict(); return JobOutcome.DONE }
-                if (staleTransition) {
-                    update { if (row == null) it.confirmStop(command.session) else it.complete(row) }
-                    if (row == null) DailyWidgets.refresh(ctx)
-                    Log.i("StudyTimer", "Stale transition reconciled, idle=${row == null}")
-                    return JobOutcome.DONE
-                }
                 val matched = row?.optString("session_id") == command.session &&
                     row.optString("team_id") == command.team
                 if (!start) {
@@ -194,14 +232,20 @@ internal class TimerWorker(private val ctx: Context, private val inputData: Pers
             }
             return JobOutcome.DONE
         } catch (_: LoginRequired) {
+            if (command.timed) {
+                reject()
+                return JobOutcome.DONE
+            }
             Log.i("StudyTimer", "Pending - sign in required")
             return JobOutcome.DONE
         } catch (e: IOException) {
+            if (e is ApiFailure && command.rejected(e.status, e.code)) {
+                reject()
+                return JobOutcome.DONE
+            }
             if (e is ApiFailure && e.status in 400..499 && e.status !in listOf(408, 429) && e.code != "40001") {
                 if (command.action == Action.START) {
                     update { it.complete(null, "Start rejected - check app") }
-                } else if (command.action == Action.BREAK || command.action == Action.RESUME) {
-                    update { it.complete(it.active, "Timer changed - open Roost") }
                 } else conflict()
                 return JobOutcome.DONE
             }

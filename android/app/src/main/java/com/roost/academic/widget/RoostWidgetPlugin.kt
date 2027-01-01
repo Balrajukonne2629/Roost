@@ -117,6 +117,8 @@ class RoostWidgetPlugin : Plugin() {
             if (row == null && pending?.isTransition == true && observedAt >= pending.at) {
                 store.confirmStop(pending.session)
             } else if (pending == null && observedAt >= store.state.optLong("confirmedAt")) {
+                if (row?.optString("session_id") != store.active?.optString("session_id") ||
+                    row?.optInt("seq") != store.active?.optInt("seq")) store.state.remove("failure")
                 // A web stop must also invalidate late snapshots of this widget session.
                 if (row == null) store.active?.let { store.state.put("lastStopped", it.getString("session_id")) }
                 store.state.put("active", row).put("confirmedAt", observedAt)
