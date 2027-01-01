@@ -44,7 +44,11 @@ export function useTimer(userId: string | undefined, teamId: string | undefined)
     queryFn: async () => {
       const previous = qc.getQueryData<ActiveSession | null>(key);
       const active = await readTimer(getSupabase(), userId!, previous?.session_id).catch(async error => {
-        if (previous && await widgetStopped(userId!, previous.session_id)) return null;
+        // Hide a widget-stopped session locally without treating a failed read as confirmed idle.
+        if (previous && await widgetStopped(userId!, previous.session_id) &&
+            qc.getQueryData<ActiveSession | null>(key)?.session_id === previous.session_id) {
+          qc.setQueryData(key, null);
+        }
         throw error;
       });
       // An offline launch can leave the team query failed even after the timer reconnects.
@@ -196,8 +200,10 @@ export function useTimer(userId: string | undefined, teamId: string | undefined)
   };
 
   useEffect(() => {
-    if (!enabled || !userId || !teamId || !timer.isSuccess || timer.isFetching || status?.offline || status?.local || status?.pendingStop) return;
-    void syncWidgetState(active ?? null, { userId, teamId }, timer.dataUpdatedAt).then(stopped => {
+    if (!enabled || !userId || !timer.isSuccess || timer.isFetching || status?.offline || status?.local || status?.pendingStop) return;
+    // Membership may disappear before the user's timer read completes. Blank disables widget Start.
+    if (active === undefined || (!teamId && active !== null)) return;
+    void syncWidgetState(active, { userId, teamId: teamId ?? "" }, timer.dataUpdatedAt).then(stopped => {
       if (stopped && active && qc.getQueryData<ActiveSession | null>(key)?.session_id === active.session_id) {
         qc.setQueryData(key, null);
       }
