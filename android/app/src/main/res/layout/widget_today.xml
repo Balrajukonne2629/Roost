@@ -8,9 +8,10 @@
     android:padding="12dp">
 
     <TextView
+        android:id="@+id/today_heading"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="Today"
+        android:text="@string/widget_today_label"
         android:textColor="@color/widget_muted"
         android:textSize="12sp" />
 
@@ -19,7 +20,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="4dp"
-        android:text="0s"
+        android:text="Not synced yet"
         android:textColor="@color/widget_fg"
         android:textSize="20sp"
         android:textStyle="bold" />

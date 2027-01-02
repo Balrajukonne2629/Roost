@@ -1,15 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import pg from "pg";
+import { localTargets } from "./local-targets.mjs";
 
 const MIGRATIONS_DIR = path.resolve("supabase/migrations");
-
-export function loadDbUrl() {
-  if (fs.existsSync(".env")) process.loadEnvFile(".env");
-  const url = process.env.SUPABASE_DB_URL;
-  if (!url) throw new Error("Missing SUPABASE_DB_URL in environment or .env");
-  return url;
-}
 
 export function listRepoMigrations() {
   if (!fs.existsSync(MIGRATIONS_DIR)) return [];
@@ -20,9 +14,14 @@ export function listRepoMigrations() {
 }
 
 export async function connectDb() {
+  const { database } = localTargets(process.env.SUPABASE_DB_URL, process.env.VITE_SUPABASE_URL);
   const client = new pg.Client({
-    connectionString: loadDbUrl(),
-    ssl: { rejectUnauthorized: false },
+    host: database.hostname === "[::1]" ? "::1" : database.hostname,
+    port: Number(database.port || 5432),
+    user: decodeURIComponent(database.username),
+    password: decodeURIComponent(database.password),
+    database: decodeURIComponent(database.pathname.slice(1)),
+    ssl: false,
   });
   await client.connect();
   return client;

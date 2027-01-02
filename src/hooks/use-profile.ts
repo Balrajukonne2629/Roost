@@ -1,3 +1,4 @@
+import { refreshDailyWidgets } from "@/lib/widget-bridge";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Database } from "@/lib/database.types";
 import { getSupabase, isSupabaseConfigured } from "@/lib/supabase";
@@ -45,7 +46,8 @@ export function useProfile(userId: string | undefined) {
       }
       return data[0];
     },
-    onSuccess: (updated) => {
+    onSuccess: (updated, patch) => {
+      if (patch.timezone !== undefined) refreshDailyWidgets();
       queryClient.setQueryData(["profile", userId], updated);
     },
   });

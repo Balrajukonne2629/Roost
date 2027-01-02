@@ -1,3 +1,5 @@
+import { Maximize2, Minimize2 } from "lucide-react";
+import { formatDuration } from "@/components/timer-duration";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -12,37 +14,35 @@ import { useActivities } from "@/hooks/use-activities";
 import { useAuth } from "@/hooks/use-auth";
 import { useLiveStatus } from "@/hooks/use-live-status";
 import { useSessions } from "@/hooks/use-sessions";
-import { useTeam } from "@/hooks/use-team";
 import { useTeamProfiles } from "@/hooks/use-team-profiles";
+import { useTeamSelection } from "@/hooks/use-team";
 import { useTimer, type SessionSummary } from "@/hooks/use-timer";
 import { notifyUser } from "@/lib/notifications";
+import { editCheckpoint } from "@/lib/checkpoint";
 import { computeTimerSnapshot } from "@/lib/timer-machine";
 
 export const Route = createFileRoute("/timer")({
   component: TimerPage,
 });
 
-function formatDuration(sec: number): string {
-  const h = Math.floor(sec / 3600);
-  const m = Math.floor((sec % 3600) / 60);
-  const s = sec % 60;
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
-}
-
 function TimerPage() {
   const { user, loading: authLoading } = useAuth();
-  const { team, isLoading: teamLoading } = useTeam(user?.id, user?.email);
-  const { getMember } = useTeamProfiles(team?.id);
+  const memberships = useTeamSelection(user?.id);
+  const { teams, team, selectTeam } = memberships;
+  const { getMember } = useTeamProfiles(team?.id, user?.id);
   const { activities, createOrFindActivity } = useActivities(team?.id, user?.id);
-  const { state, startTimer, breakTimer, resumeTimer, stopTimer, isStopping } =
-    useTimer(user?.id, team?.id);
+  const timer = useTimer(user?.id, team?.id);
+  const { state, startTimer, breakTimer, resumeTimer, stopTimer, isPending } = timer;
+  const origin = teams.find(t => t.id === timer.runningTeamId);
   const { rows: liveRows, nowMs: liveNowMs, isLoading: liveLoading, error: liveError } =
     useLiveStatus(team?.id);
   const { createManualSession } = useSessions(user?.id, team?.id);
 
+  const [focusedSession, setFocusedSession] = useState<string | null>(null);
+  const focused = focusedSession !== null && focusedSession === state.sessionId && state.status !== "idle";
   const [subject, setSubject] = useState("");
-  const [checkpointMin, setCheckpointMin] = useState(30);
+  const [checkpoint, setCheckpoint] = useState(() => editCheckpoint(30, "30"));
+  const checkpointMin = checkpoint.minutes;
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [summary, setSummary] = useState<SessionSummary | null>(null);
   const [manualOpen, setManualOpen] = useState(false);
@@ -54,7 +54,8 @@ function TimerPage() {
   const [mNotes, setMNotes] = useState("");
 
   const firedCheckpointRef = useRef<string | null>(null);
-  const autoStoppingRef = useRef<string | null>(null);
+  const [starting, setStarting] = useState(false);
+  const startPending = useRef(false);
 
   useEffect(() => {
     if (state.status === "idle") return;
@@ -66,40 +67,18 @@ function TimerPage() {
 
   // Checkpoint reminder (once per session, respects mid-session setting changes)
   useEffect(() => {
-    if (state.status !== "running" || !state.sessionId || checkpointMin <= 0) return;
+    if (!user || state.status !== "running" || !state.sessionId || checkpointMin <= 0) return;
     const key = `${state.sessionId}:${checkpointMin}`;
     if (snapshot.focusSeconds >= checkpointMin * 60 && firedCheckpointRef.current !== key) {
       firedCheckpointRef.current = key;
       void notifyUser(
         `${checkpointMin}m focus checkpoint`,
-        `Keep going on ${state.subject}!`
+        `Keep going on ${state.subject}!`, user.id, state.sessionId
       );
     }
-  }, [checkpointMin, snapshot.focusSeconds, state.sessionId, state.status, state.subject]);
+  }, [user, checkpointMin, snapshot.focusSeconds, state.sessionId, state.status, state.subject]);
 
-  // Auto-stop at 6 hours (R-TIMER-07)
-  useEffect(() => {
-    if (
-      state.status === "idle" ||
-      !state.sessionId ||
-      !snapshot.reachedCap ||
-      autoStoppingRef.current === state.sessionId
-    ) {
-      return;
-    }
-    autoStoppingRef.current = state.sessionId;
-    void stopTimer()
-      .then((res) => {
-        setSummary(res);
-        return notifyUser(
-          "Session auto-stopped at 6 hours",
-          `${res.subject} was saved at the 6-hour limit.`
-        );
-      })
-      .catch((err) => toast.error(err instanceof Error ? err.message : "Auto-stop failed"));
-  }, [snapshot.reachedCap, state.sessionId, state.status, stopTimer]);
-
-  if (authLoading || (user && teamLoading)) {
+  if (authLoading || (user && (timer.isLoading || (!timer.runningTeamId && memberships.isLoading)))) {
     return (
       <div className="mx-auto max-w-lg rounded-xl border border-border bg-card p-5 text-sm text-muted-foreground">
         Loading timer…
@@ -107,7 +86,19 @@ function TimerPage() {
     );
   }
 
-  if (!user || !team) {
+  const hasTeam = Boolean(team || timer.cachedTeamId);
+  const refreshError = timer.offline || timer.local || timer.pendingStop || timer.phoneOnly ? null : timer.error ?? memberships.error;
+  const retry = () => {
+    void timer.refresh();
+    void memberships.refetch();
+  };
+  if (user && refreshError && (!timer.hasSnapshot || (!team && !timer.runningTeamId))) {
+    return <div role="alert" className="mx-auto max-w-lg space-y-3">
+      <p>Could not load the timer. {refreshError.message}</p>
+      <Button onClick={retry}>Retry</Button>
+    </div>;
+  }
+  if (!user || (!hasTeam && !timer.runningTeamId && !timer.pendingStop)) {
     return (
       <div className="mx-auto max-w-lg rounded-xl border border-border bg-card p-5">
         <p className="text-sm text-muted-foreground">
@@ -122,19 +113,29 @@ function TimerPage() {
 
   async function handleStart(e: React.FormEvent) {
     e.preventDefault();
+    if (startPending.current || isPending) return;
+    if (!navigator.onLine && !timer.offline && !timer.cachedTeamId && !team) return toast.error("Reconnect to select a team.");
+    if (!subject.trim() || subject.trim().length > 120) return toast.error("Enter a subject of 1–120 characters.");
+    startPending.current = true;
+    setStarting(true);
     try {
-      const act = await createOrFindActivity(subject);
+      const act = timer.phoneOnly || timer.offline || !navigator.onLine
+        ? { name: subject.trim(), id: null }
+        : await createOrFindActivity(subject);
       await startTimer({ subject: act.name, activityId: act.id });
       setSubject("");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not start timer");
+    } finally {
+      startPending.current = false;
+      setStarting(false);
     }
   }
 
   async function handleStop() {
     try {
       const res = await stopTimer();
-      setSummary(res);
+      if (res) setSummary(res);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not stop timer");
     }
@@ -162,24 +163,67 @@ function TimerPage() {
   }
 
   return (
-    <div className="mx-auto max-w-2xl space-y-6">
-      <section className="space-y-4 rounded-xl border border-border bg-card p-5">
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <h1 className="text-xl font-semibold">
+    <div className="mx-auto max-w-2xl space-y-4" data-focus-mode={focused || undefined}
+      onKeyDown={e => { if (e.key === "Escape" && !manualOpen && !summary) setFocusedSession(null); }}>
+      <section className={focused ? "space-y-6 text-center" : "space-y-4 rounded-2xl border bg-card p-4 sm:p-6"}>
+        {state.status !== "idle" && (
+          <Button variant="ghost" size="sm" className="ml-auto flex" aria-pressed={focused} onClick={() => setFocusedSession(focused ? null : state.sessionId)}>
+            {focused ? <Minimize2 /> : <Maximize2 />}
+            {focused ? "Exit focus mode" : "Focus mode"}
+          </Button>
+        )}
+        {timer.phoneOnly && (
+          <div role="status" className="rounded-xl border bg-muted p-3 text-sm">
+            <p className="font-semibold">Phone timer available</p>
+            <p>Live sync is unavailable. Only start if no other device is timing. After you stop, Roost will try to save this session to history.</p>
+            <button type="button" className="mt-2 font-semibold text-primary underline" onClick={retry}>Retry live timer</button>
+          </div>
+        )}
+        {(timer.conflict || timer.pendingStop || timer.pendingStart || timer.local || timer.offline) && (
+          <p role="status" className="text-sm text-muted-foreground">
+            {timer.conflict ? "Could not sync the timer. Your pending change is still on this phone."
+              : timer.pendingStop ? "Stopped on this phone. Waiting to sync."
+              : timer.pendingStart ? "Starting session…"
+              : timer.local ? "Timing on this phone. History sync starts after you stop."
+              : "Offline. New sessions run on this phone only."}
+          </p>
+        )}
+        {refreshError && (
+          <div role="alert" className="text-sm text-destructive">
+            Could not refresh. Showing the last confirmed state.{" "}
+            <button type="button" className="underline" onClick={retry}>Retry</button>
+          </div>
+        )}
+        {!focused && teams.length > 1 && (
+          <label className="flex items-center gap-2 text-sm">
+            Team
+            <select
+              className="min-w-0 flex-1 rounded-md border bg-background p-2"
+              value={team?.id}
+              disabled={starting || isPending}
+              onChange={e => { selectTeam(e.target.value); setSubject(""); }}
+            >
+              {teams.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+            </select>
+          </label>
+        )}
+        <div className={focused ? "text-center" : "flex items-center justify-between gap-2"}>
+          <div className="min-w-0">
+            <h1 className="page-heading">
               {state.status === "idle" ? "Ready to focus" : state.subject}
             </h1>
-            <p className="text-xs text-muted-foreground">
-              State: <Badge variant="secondary">{state.status}</Badge>
+            <p className="mt-1 text-sm text-muted-foreground wrap-anywhere">
+              <Badge variant="secondary">{state.status === "break" ? "On break" : state.status === "running" ? "Focusing" : "Ready"}</Badge>
+              {timer.runningTeamId && <span> · Started in {origin?.name ?? timer.runningTeamId}</span>}
             </p>
           </div>
-          <Button variant="outline" size="sm" onClick={() => setManualOpen(true)}>
+          {!focused && <Button variant="outline" size="sm" disabled={!team} onClick={() => setManualOpen(true)}>
             Log manual
-          </Button>
+          </Button>}
         </div>
 
         <div className="py-4 text-center">
-          <div className="font-mono text-5xl font-semibold tracking-tight">
+          <div className="font-sans text-[clamp(2.5rem,14vw,5rem)] leading-tight font-semibold tracking-tight tabular-nums">
             {formatDuration(snapshot.focusSeconds)}
           </div>
           <p className="mt-2 text-sm text-muted-foreground">
@@ -214,33 +258,35 @@ function TimerPage() {
                 ))}
               </div>
             )}
-            <Button type="submit" className="w-full">
-              Start focus
+            <Button type="submit" className="w-full" disabled={starting || isPending || !hasTeam || timer.pendingStop || timer.pendingStart}>
+              {timer.pendingStart || starting ? "Starting…" : timer.phoneOnly ? "Start on this phone" : timer.offline ? "Start offline" : "Start focus"}
             </Button>
           </form>
         ) : (
-          <div className="flex flex-wrap gap-2">
+          <div className="mx-auto flex max-w-md flex-wrap justify-center gap-2">
             {state.status === "running" ? (
               <Button
-                variant="outline"
-                className="flex-1"
-                onClick={() => void breakTimer().catch((e) => toast.error(e.message))}
+                variant="default"
+                className="h-12 flex-1 rounded-xl"
+                disabled={isPending}
+                onClick={() => void breakTimer().then(res => res && setSummary(res)).catch((e) => toast.error(e.message))}
               >
-                Take break
+                Take a break
               </Button>
             ) : (
               <Button
-                variant="outline"
-                className="flex-1"
-                onClick={() => void resumeTimer().catch((e) => toast.error(e.message))}
+                variant="default"
+                className="h-12 flex-1 rounded-xl"
+                disabled={isPending}
+                onClick={() => void resumeTimer().then(res => res && setSummary(res)).catch((e) => toast.error(e.message))}
               >
-                Resume focus
+                Resume
               </Button>
             )}
             <Button
-              variant="destructive"
-              className="flex-1"
-              disabled={isStopping}
+              variant="outline"
+              className="h-12 flex-1 rounded-xl"
+              disabled={isPending}
               onClick={handleStop}
             >
               Stop & save
@@ -248,33 +294,50 @@ function TimerPage() {
           </div>
         )}
 
-        <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3 text-sm">
-          <span className="text-muted-foreground">Checkpoint:</span>
-          {[15, 30, 45, 60].map((m) => (
-            <Button
-              key={m}
-              type="button"
-              size="sm"
-              variant={checkpointMin === m ? "default" : "outline"}
-              onClick={() => setCheckpointMin(m)}
-            >
-              {m}m
-            </Button>
-          ))}
-          <Input
-            type="number"
-            min={1}
-            max={360}
-            aria-label="Custom checkpoint minutes"
-            className="w-20"
-            value={checkpointMin}
-            onChange={(e) => setCheckpointMin(Math.max(1, Number(e.target.value) || 1))}
-          />
+        <div hidden={focused} className="border-t border-border pt-3 text-sm">
+          <div className="grid max-w-sm grid-cols-4 items-center gap-1.5 min-[360px]:grid-cols-[repeat(4,minmax(48px,1fr))_72px]">
+            <div className="col-span-4 text-muted-foreground">Checkpoint:</div>
+            <Label htmlFor="checkpoint" className="min-[360px]:col-start-5 min-[360px]:row-start-1 min-[360px]:text-center">
+              Custom
+            </Label>
+            {[15, 30, 45, 60].map((m) => (
+              <Button
+                key={m}
+                type="button"
+                size="sm"
+                className="order-first row-start-2 h-12 min-w-12 px-0"
+                aria-pressed={checkpointMin === m}
+                variant={checkpointMin === m ? "default" : "outline"}
+                onClick={() => setCheckpoint(editCheckpoint(m, String(m)))}
+              >
+                {m}m
+              </Button>
+            ))}
+            <Input
+              id="checkpoint"
+              type="number"
+              min={1}
+              max={360}
+              aria-label="Custom checkpoint minutes"
+              aria-invalid={checkpoint.invalid}
+              aria-describedby={checkpoint.invalid ? "checkpoint-error" : undefined}
+              className="col-span-3 h-12 min-w-12 px-1 text-center min-[360px]:col-span-1"
+              value={checkpoint.draft}
+              onChange={(e) => setCheckpoint(editCheckpoint(checkpointMin, e.target.value))}
+              onBlur={() => setCheckpoint(editCheckpoint(checkpointMin, checkpoint.draft, true))}
+              onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+            />
+          </div>
+          {checkpoint.invalid && (
+            <p id="checkpoint-error" role="alert" className="mt-2 text-destructive">
+              Enter a whole number from 1 to 360 minutes. The checkpoint is still {checkpointMin}m.
+            </p>
+          )}
         </div>
       </section>
 
-      <section className="space-y-2 rounded-xl border border-border bg-card p-5">
-        <h2 className="text-base font-semibold">Team presence</h2>
+      <section hidden={focused} className="space-y-2 rounded-2xl border border-border bg-card p-4">
+        <h2 className="text-lg font-semibold">Team presence</h2>
         <LiveStatusList
           rows={liveRows}
           getMember={getMember}

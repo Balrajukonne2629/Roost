@@ -20,7 +20,7 @@ export const Route = createFileRoute("/team")({
 });
 
 function TeamPage() {
-  const { user } = useAuth();
+  const { user, loading } = useAuth();
   const {
     team,
     members,
@@ -35,7 +35,7 @@ function TeamPage() {
     leaveTeam,
     softDeleteTeam,
   } = useTeam(user?.id, user?.email);
-  const { getMember } = useTeamProfiles(team?.id);
+  const { getMember } = useTeamProfiles(team?.id, user?.id);
   const { rows: liveRows, nowMs: liveNowMs, isLoading: liveLoading, error: liveError } =
     useLiveStatus(team?.id);
 
@@ -45,6 +45,7 @@ function TeamPage() {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState("");
 
+  if (loading) return <p role="status">Loading team…</p>;
   if (!user) {
     return (
       <div className="mx-auto max-w-lg rounded-xl border border-border bg-card p-5">
@@ -263,7 +264,7 @@ function TeamPage() {
       <ResponsiveSheet
         open={leaveOpen}
         onOpenChange={setLeaveOpen}
-        title="Leave team?"
+        title={`Leave ${team.name}?`}
         description="Your past study sessions stay readable in your personal history."
         footer={
           <div className="flex justify-end gap-2">

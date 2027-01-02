@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { handleSendEmailPolicy } from "../supabase/functions/send-email/policy.ts";
 import { renderTeamInviteTemplate } from "../supabase/templates/render.ts";
 import { connectDb } from "./db-common.mjs";
-import { USERS, asUser, expectThrows, seedTestUsers } from "./rls-harness.mjs";
+import { USERS, asUser, expectNoRead, expectThrows, seedTestUsers } from "./rls-harness.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const inviteHtmlTpl = readFileSync(join(root, "supabase/templates/team-invite.html"), "utf8");
@@ -217,8 +217,7 @@ try {
 
   // mail_quota: authenticated users cannot read, write, or execute consume_mail_quota
   await asUser(client, USERS.alice, async () => {
-    const { rows: quotaRows } = await client.query("select * from public.mail_quota");
-    assert.equal(quotaRows.length, 0, "authenticated user cannot read mail_quota");
+    await expectNoRead(client, "select * from public.mail_quota", "mail_quota");
     await expectThrows(
       client,
       () => client.query("insert into public.mail_quota (scope, key) values ('global', 'all')"),

@@ -1,4 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { formatFocusMinutes } from "@/components/timer-duration";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -12,8 +13,9 @@ import { useActivities } from "@/hooks/use-activities";
 import { useAuth } from "@/hooks/use-auth";
 import { useGoals } from "@/hooks/use-goals";
 import { useProfile } from "@/hooks/use-profile";
-import { useSessions } from "@/hooks/use-sessions";
+import { useSessions, useSessionMetrics } from "@/hooks/use-sessions";
 import { useTeam } from "@/hooks/use-team";
+import { goalWeek } from "@/lib/date-key";
 import { computeGoalProgressHours } from "@/lib/goal-progress";
 
 export const Route = createFileRoute("/sessions")({
@@ -24,7 +26,8 @@ function SessionsPage() {
   const { user } = useAuth();
   const { team, isAdmin } = useTeam(user?.id, user?.email);
   const { profile } = useProfile(user?.id);
-  const { sessions, updateSession, deleteSession } = useSessions(user?.id, team?.id);
+  const { sessions: metrics, error: metricsError } = useSessionMetrics(user?.id);
+  const { sessions, updateSession, deleteSession, hasMore, isFetchingMore, loadMore } = useSessions(user?.id, team?.id);
   const { activities, renameActivity } = useActivities(team?.id, user?.id);
   const { goals, teamGoal, createGoal, toggleArchiveGoal, setTeamGoal } = useGoals(
     user?.id,
@@ -40,8 +43,8 @@ function SessionsPage() {
   const [deleteId, setDeleteId] = useState<string | null>(null);
 
   const [gHours, setGHours] = useState("10");
-  const [gStart, setGStart] = useState("2026-12-07");
-  const [gEnd, setGEnd] = useState("2026-12-13");
+  const [startChoice, setGStart] = useState<string>();
+  const [endChoice, setGEnd] = useState<string>();
   const [teamTarget, setTeamTarget] = useState("");
 
   if (!user) {
@@ -56,9 +59,13 @@ function SessionsPage() {
   }
 
   const timeZone = profile?.timezone || "UTC";
+  const week = goalWeek(new Date(), timeZone);
+  const gStart = startChoice ?? week.start;
+  const gEnd = endChoice ?? week.end;
 
   return (
     <div className="mx-auto max-w-2xl space-y-4">
+      <h1 className="page-heading">Sessions & Goals</h1>
       <Tabs defaultValue="sessions">
         <TabsList>
           <TabsTrigger value="sessions">Sessions ({sessions.length})</TabsTrigger>
@@ -80,7 +87,7 @@ function SessionsPage() {
                 <div>
                   <div className="font-medium">{s.subject}</div>
                   <div className="text-xs text-muted-foreground">
-                    {Math.round(s.focus_seconds / 60)}m focus · {new Date(s.started_at).toLocaleString()}
+                    {formatFocusMinutes(s.focus_seconds)} focus · {new Date(s.started_at).toLocaleString()}
                     {s.edited_at ? " · edited" : ""}
                   </div>
                   {s.notes && <p className="mt-1 text-xs text-muted-foreground">{s.notes}</p>}
@@ -106,6 +113,11 @@ function SessionsPage() {
                 </div>
               </div>
             ))
+          )}
+          {hasMore && (
+            <Button variant="outline" disabled={isFetchingMore} onClick={() => void loadMore()}>
+              Load more sessions
+            </Button>
           )}
         </TabsContent>
 
@@ -194,8 +206,9 @@ function SessionsPage() {
             <Button type="submit">Add goal</Button>
           </form>
 
+          {metricsError && <p role="alert">{metricsError.message}</p>}
           {goals.map((g) => {
-            const prog = computeGoalProgressHours(g, sessions, timeZone);
+            const prog = computeGoalProgressHours(g, metrics, timeZone);
             return (
               <div key={g.id} className="space-y-2 rounded-xl border border-border bg-card p-4 text-sm">
                 <div className="flex items-center justify-between">

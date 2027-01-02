@@ -1,3 +1,4 @@
+import { BREAK_LIMIT_MS } from "./timer-limits.json";
 import { MAX_FOCUS_SECONDS, calcFocusSeconds, generateDeterministicSessionId } from "./session-lifecycle";
 
 export type TimerStatus = "idle" | "running" | "break";
@@ -88,6 +89,7 @@ export function applyTimerEvent(state: TimerState, event: TimerEvent): TimerStat
 
 export function replayTimerEvents(events: TimerEvent[]): TimerState {
   const sorted = [...events].sort((a, b) => a.seq - b.seq);
+  if (sorted[0]?.eventType !== "start" || sorted[0].seq !== 0) return INITIAL_TIMER_STATE;
   let state = INITIAL_TIMER_STATE;
   for (const ev of sorted) {
     state = applyTimerEvent(state, ev);
@@ -95,23 +97,28 @@ export function replayTimerEvents(events: TimerEvent[]): TimerState {
   return state;
 }
 
+export function breakDeadline(state: TimerState) {
+  return state.status === "break" ? state.activeBreakStartMs + BREAK_LIMIT_MS : Infinity;
+}
+
 export function computeTimerSnapshot(state: TimerState, nowMs: number) {
   if (state.status === "idle" || state.startedAtMs <= 0) {
     return { focusSeconds: 0, breakSeconds: 0, reachedCap: false };
   }
+  nowMs = Math.min(nowMs, breakDeadline(state));
   const activeBreakSec =
     state.status === "break" && state.activeBreakStartMs > 0 && nowMs >= state.activeBreakStartMs
       ? Math.floor((nowMs - state.activeBreakStartMs) / 1000)
       : 0;
   const focusSeconds = calcFocusSeconds(
-    state.startedAtMs,
-    nowMs,
-    state.accumulatedBreakSec,
-    state.status === "break" ? state.activeBreakStartMs : 0
+    state.startedAtMs + state.accumulatedBreakSec * 1000,
+    state.status === "break" ? state.activeBreakStartMs : nowMs,
+    0,
+    0
   );
   return {
     focusSeconds,
-    breakSeconds: state.accumulatedBreakSec + activeBreakSec,
+    breakSeconds: Math.floor(state.accumulatedBreakSec + activeBreakSec),
     reachedCap: focusSeconds >= MAX_FOCUS_SECONDS,
   };
 }

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_focus_label">Study Timer</string>
+    <string name="widget_focus_description">Choose a subject and start or stop a study session.</string>
+    <string name="widget_today_label">Today</string>
+    <string name="widget_today_description">Saved focus time today across all teams.</string>
+    <string name="widget_breakdown_label">Today Breakdown</string>
+    <string name="widget_breakdown_description">Today’s saved focus time by subject, up to four subjects.</string>
+    <string name="widget_current_session_label">Current Status</string>
+    <string name="widget_current_session_description">See the current subject and timer status, or Idle.</string>
+</resources>

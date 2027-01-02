@@ -1,6 +1,7 @@
 {
   "appId": "com.roost.academic",
   "appName": "Roost",
+  "loggingBehavior": "none",
   "webDir": "dist",
   "server": {
     "androidScheme": "https"

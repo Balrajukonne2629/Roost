@@ -1,3 +1,4 @@
+import { Capacitor, SystemBars, SystemBarsStyle } from "@capacitor/core";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 
 type Theme = "light" | "dark";
@@ -17,6 +18,11 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", theme === "dark");
+    if (Capacitor.getPlatform() === "android") {
+      void SystemBars.setStyle({
+        style: theme === "dark" ? SystemBarsStyle.Dark : SystemBarsStyle.Light,
+      });
+    }
     try {
       localStorage.setItem("roost-theme", theme);
     } catch {

@@ -52,11 +52,11 @@ export async function getSignedAvatarUrls(paths: string[]): Promise<Map<string, 
   return result;
 }
 
-export function useTeamProfiles(teamId: string | undefined) {
+export function useTeamProfiles(teamId: string | undefined, viewerUserId?: string) {
   const enabled = isSupabaseConfigured() && Boolean(teamId);
 
   const query = useQuery({
-    queryKey: ["team-profiles", teamId],
+    queryKey: ["team-profiles", teamId, viewerUserId],
     enabled,
     staleTime: 5 * 60 * 1000,
     queryFn: async () => {

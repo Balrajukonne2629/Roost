@@ -1,0 +1,31 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:paddingHorizontal="8dp" android:paddingVertical="6dp"
+    android:orientation="horizontal" android:background="@drawable/selector_surface">
+    <FrameLayout android:layout_width="0dp" android:layout_weight="1"
+        android:layout_height="match_parent" android:layout_marginEnd="8dp">
+        <ListView android:id="@+id/selector_list" android:layout_width="match_parent"
+            android:layout_height="match_parent" android:divider="@null" android:visibility="gone"/>
+        <StackView android:id="@+id/selector_stack" android:layout_width="match_parent"
+            android:layout_height="match_parent" android:loopViews="false" android:visibility="gone"/>
+        <LinearLayout android:id="@+id/selector_wheel" android:layout_width="match_parent"
+            android:layout_height="match_parent" android:orientation="vertical" android:visibility="gone">
+            <TextView android:id="@+id/selector_prev" style="@style/SelectorText"
+                android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"/>
+            <TextView android:id="@+id/selector_current" style="@style/SelectorText.Picked"
+                android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"/>
+            <TextView android:id="@+id/selector_next" style="@style/SelectorText"
+                android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"/>
+        </LinearLayout>
+        <TextView android:id="@+id/selector_empty" style="@style/SelectorText"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:text="@string/selector_empty" android:maxLines="2"/>
+    </FrameLayout>
+    <LinearLayout android:layout_width="76dp" android:layout_height="match_parent"
+        android:orientation="vertical" android:gravity="center">
+        <TextView android:id="@+id/selector_mode" style="@style/SelectorText.Control"
+            android:layout_width="match_parent" android:layout_height="48dp"/>
+        <TextView android:id="@+id/selector_count" style="@style/SelectorText.Control"
+            android:layout_width="match_parent" android:layout_height="48dp" android:layout_marginTop="4dp"/>
+    </LinearLayout>
+</LinearLayout>

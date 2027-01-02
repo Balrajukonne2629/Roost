@@ -59,25 +59,19 @@ try {
   // 2. Session events: owner-only SELECT (teammates and Team B cannot read), duplicate seq fails
   const sessId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
   await asUser(client, USERS.bob, async () => {
-    await client.query(
-      "insert into public.session_events (session_id, user_id, team_id, event_type, subject, activity_id, seq) values ($1, $2, $3, 'start', 'DBMS', $4, 0)",
-      [sessId, USERS.bob, teamA.id, actA.id]
-    );
+    await client.query("select public.start_session($1,'Study',$2,$3)", [teamA.id, actA.id, sessId]);
     const { rows: ownEvs } = await client.query("select session_id from public.session_events");
     assert.deepEqual(
       ownEvs.map((r) => r.session_id),
       [sessId]
     );
-    await expectThrows(
-      client,
-      () =>
-        client.query(
-          "insert into public.session_events (session_id, user_id, team_id, event_type, subject, activity_id, seq) values ($1, $2, $3, 'break', 'DBMS', $4, 0)",
-          [sessId, USERS.bob, teamA.id, actA.id]
-        ),
-      "duplicate session_events (session_id, seq)"
-    );
+    await client.query("select public.start_session($1,'Study',$2,$3)", [teamA.id, actA.id, sessId]);
+    assert.equal((await client.query("select * from public.session_events")).rowCount, 1);
   });
+  // Exercise the underlying unique constraint independently of the API write policy.
+  await expectThrows(client, () => client.query(
+    "insert into public.session_events (session_id,user_id,team_id,event_type,subject,seq) values ($1,$2,$3,'break','DBMS',0)",
+    [sessId, USERS.bob, teamA.id]), "duplicate session_events (session_id, seq)", { code: "23505" });
   await asUser(client, USERS.alice, async () => {
     const { rows } = await client.query("select session_id from public.session_events");
     assert.equal(rows.length, 0, "teammate must not read another user's session_events");
@@ -90,8 +84,8 @@ try {
   // 2b. live_status: teammate reads, stranger cannot, no cross-user write/delete, immutable team_id, non-member blocked, member delete cleans up
   await asUser(client, USERS.bob, async () => {
     const { rows } = await client.query(
-      "insert into public.live_status (user_id, team_id, state, activity_id) values ($1, $2, 'studying', $3) returning *",
-      [USERS.bob, teamA.id, actA.id]
+      "select activity_name from public.live_status where user_id=$1 and team_id=$2",
+      [USERS.bob, teamA.id]
     );
     assert.equal(rows[0].activity_name, "DBMS", "activity_name copied from team activities");
   });
@@ -101,11 +95,11 @@ try {
     assert.equal(rows[0].user_id, USERS.bob);
     assert.equal(rows[0].activity_name, "DBMS");
 
-    const { rowCount: updOthers } = await client.query(
-      "update public.live_status set state = 'idle' where user_id = $1",
-      [USERS.bob]
-    );
-    assert.equal(updOthers, 0, "teammate cannot update another member's live_status");
+    await expectThrows(client, () => client.query("select public.take_break($1,0)", [sessId]),
+      "teammate cannot change another member's status", { code: "42501" });
+    await expectThrows(client, () => client.query(
+      "update public.live_status set state='idle' where user_id=$1", [USERS.bob]),
+      "direct status update denied", { code: "42501" });
     const { rowCount: delOthers } = await client.query(
       "delete from public.live_status where user_id = $1",
       [USERS.bob]
@@ -119,10 +113,9 @@ try {
       client,
       () =>
         client.query(
-          "insert into public.live_status (user_id, team_id, state, activity_name) values ($1, $2, 'studying', 'Hack')",
-          [USERS.carol, teamA.id]
+          "select public.start_session($1,'Hack')", [teamA.id]
         ),
-      "non-member cannot insert live_status for another team"
+      "non-member cannot start in another team", { code: "42501" }
     );
   });
   await asUser(client, USERS.bob, async () => {
@@ -139,11 +132,10 @@ try {
 
   // 3. Study sessions & notes: strictly owner-only (admins cannot read/edit/delete)
   await asUser(client, USERS.bob, async () => {
-    await client.query(
-      `insert into public.study_sessions (id, user_id, team_id, activity_id, subject, started_at, ended_at, focus_seconds, break_seconds, break_count, notes)
-       values ($1, $2, $3, $4, 'DBMS', now() - interval '1 hour', now(), 3600, 0, 0, 'secret note')`,
-      [sessId, USERS.bob, teamA.id, actA.id]
-    );
+    await client.query("select public.stop_session($1)", [sessId]);
+    const note = await client.query(
+      "update public.study_sessions set notes='secret note' where id=$1 returning notes", [sessId]);
+    assert.deepEqual(note.rows, [{ notes: "secret note" }]);
   });
   await asUser(client, USERS.alice, async () => {
     const { rows } = await client.query("select id from public.study_sessions");
@@ -184,10 +176,12 @@ try {
     assert.equal(Number(rows[0]?.weekly_target_hours), 50);
 
     // 5. After leaving team, Bob still sees his own study_sessions (R-TEAM-11), and live_status is deleted
-    await client.query("select public.leave_team()");
+    await client.query("select public.start_session($1,'Review')", [teamA.id]);
+    await client.query("select public.leave_team($1)", [teamA.id]);
     const { rows: ownSessions } = await client.query("select id, team_id from public.study_sessions");
-    assert.equal(ownSessions.length, 1);
-    assert.equal(ownSessions[0].team_id, teamA.id);
+    assert.equal(ownSessions.length, 2);
+    assert.ok(ownSessions.some(row => row.id === sessId));
+    assert.ok(ownSessions.every(row => row.team_id === teamA.id));
   });
   await asUser(client, USERS.alice, async () => {
     const { rows } = await client.query("select user_id from public.live_status where user_id = $1", [

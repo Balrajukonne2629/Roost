@@ -1,5 +1,7 @@
 import type { WeekDay } from "./recurrence";
 
+export type ActiveSession = Database["public"]["Functions"]["start_session"]["Returns"];
+
 export interface Database {
   public: {
     Tables: {
@@ -81,7 +83,13 @@ export interface Database {
         Update: {
           role?: "member" | "admin";
         };
-        Relationships: [];
+        Relationships: [{
+          foreignKeyName: "team_members_team_id_fkey";
+          columns: ["team_id"];
+          isOneToOne: false;
+          referencedRelation: "teams";
+          referencedColumns: ["id"];
+        }];
       };
       join_requests: {
         Row: {
@@ -575,6 +583,50 @@ export interface Database {
     };
     Views: Record<string, never>;
     Functions: {
+      get_active_session: {
+        Args: Record<string, never>;
+        Returns: ActiveSession | null;
+      };
+      heartbeat_session: {
+        Args: { p_session_id: string };
+        Returns: ActiveSession | null;
+      };
+      take_break: {
+        Args: { p_session_id: string; p_expected_seq: number };
+        Returns: ActiveSession | null;
+      };
+      resume_session: {
+        Args: { p_session_id: string; p_expected_seq: number };
+        Returns: ActiveSession | null;
+      };
+      stop_session: {
+        Args: { p_session_id: string } & (
+          | { p_expected_seq?: number; p_offline_at?: never }
+          | { p_offline_at: string; p_expected_seq?: never }
+        );
+        Returns: string;
+      };
+      start_session: {
+        Args: {
+          p_team_id: string;
+          p_subject: string;
+          p_activity_id?: string | null;
+          p_session_id?: string;
+        };
+        Returns: {
+          user_id: string;
+          team_id: string;
+          session_id: string;
+          subject: string;
+          activity_id: string | null;
+          started_at: string;
+          state: "studying" | "break";
+          state_since: string;
+          breaks: string;
+          break_count: number;
+          seq: number;
+        };
+      };
       create_team: {
         Args: { p_name: string; p_slug: string };
         Returns: Database["public"]["Tables"]["teams"]["Row"];
@@ -614,7 +666,7 @@ export interface Database {
         Returns: undefined;
       };
       leave_team: {
-        Args: Record<string, never>;
+        Args: Record<string, never> | { p_team_id: string };
         Returns: undefined;
       };
       soft_delete_team: {

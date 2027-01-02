@@ -1,0 +1,5 @@
+# Match the existing local Docker stack while reading migrations from this repo.
+project_id = "Roost_Project"
+
+[db]
+major_version = 17

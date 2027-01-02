@@ -70,13 +70,14 @@ function OnboardingPage() {
       await requestJoin(joinCode);
       toast.success("Join request sent");
       setJoinCode("");
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not send join request");
+    } catch {
+      toast.error("Could not send the request. Check the join code and try again.");
     }
   }
 
   return (
     <div className="mx-auto max-w-lg space-y-6">
+      <h1 className="page-heading">Team onboarding</h1>
       {myInvites.length > 0 && (
         <section className="space-y-3 rounded-xl border border-border bg-card p-5">
           <h2 className="text-base font-semibold">Pending invites</h2>
@@ -119,13 +120,13 @@ function OnboardingPage() {
         <form onSubmit={onJoin} className="space-y-3 rounded-xl border border-border bg-card p-5">
           <h2 className="text-base font-semibold">Join a team</h2>
           <div className="space-y-1.5">
-            <Label htmlFor="join-id">Team ID or join code</Label>
+            <Label htmlFor="join-code">Join code</Label>
             <Input
-              id="join-id"
+              id="join-code"
               required
               value={joinCode}
               onChange={(e) => setJoinCode(e.target.value)}
-              placeholder="study-squad or A1B2C3D4"
+              placeholder="A1B2C3D4"
             />
           </div>
           <Button type="submit">Request to join</Button>

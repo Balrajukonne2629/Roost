@@ -238,7 +238,7 @@ returns text
 language sql
 volatile
 as $$
-  select upper(substr(encode(gen_random_bytes(5), 'hex'), 1, 8));
+  select upper(substr(encode(extensions.gen_random_bytes(5), 'hex'), 1, 8));
 $$;
 
 create or replace function public.create_team(p_name text, p_slug text)

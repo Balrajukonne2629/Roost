@@ -34,6 +34,18 @@ export function useActivities(teamId: string | undefined, userId: string | undef
         .from("activities")
         .insert({ team_id: teamId, user_id: userId, name, normalized_key })
         .select("*");
+      if (error?.code === "23505") {
+        // Another device may have created the activity since this list was loaded.
+        const { data: activity, error: lookupError } = await getSupabase()
+          .from("activities")
+          .select("*")
+          .eq("team_id", teamId)
+          .eq("normalized_key", normalized_key)
+          .maybeSingle();
+        if (lookupError) throw new Error(lookupError.message);
+        if (!activity) throw new Error(error.message);
+        return activity;
+      }
       if (error) throw error;
       if (!data || data.length === 0) throw new Error("Activity insert affected 0 rows");
       return data[0];

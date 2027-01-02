@@ -34,6 +34,7 @@ function NotificationsPage() {
 
   return (
     <div className="mx-auto max-w-2xl space-y-6">
+      <h1 className="page-heading">Notifications</h1>
       <section className="space-y-3 rounded-xl border border-border bg-card p-5">
         <h2 className="text-base font-semibold">Preferences</h2>
         {PREF_TYPES.map(({ type, label }) => {

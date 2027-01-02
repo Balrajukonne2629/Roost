@@ -13,7 +13,7 @@ export function useTasks(teamId: string | undefined, userId: string | undefined)
   const [showCompleted, setShowCompleted] = useState(false);
 
   const query = useQuery({
-    queryKey: ["tasks", teamId],
+    queryKey: ["tasks", teamId, userId],
     enabled,
     queryFn: async () => {
       const { data, error } = await getSupabase()
@@ -30,7 +30,7 @@ export function useTasks(teamId: string | undefined, userId: string | undefined)
   });
 
   const completedQuery = useInfiniteQuery({
-    queryKey: ["tasks-completed", teamId],
+    queryKey: ["tasks-completed", teamId, userId],
     enabled: enabled && showCompleted,
     initialPageParam: undefined as string | undefined,
     queryFn: async ({ pageParam }) => {
@@ -51,7 +51,7 @@ export function useTasks(teamId: string | undefined, userId: string | undefined)
   });
 
   const projectsQuery = useQuery({
-    queryKey: ["projects", teamId],
+    queryKey: ["projects", teamId, userId],
     enabled,
     queryFn: async () => {
       const { data, error } = await getSupabase()
@@ -66,7 +66,7 @@ export function useTasks(teamId: string | undefined, userId: string | undefined)
 
   const openTaskIds = (query.data ?? []).map((t) => t.id);
   const assigneesQuery = useQuery({
-    queryKey: ["task-assignees", teamId, openTaskIds],
+    queryKey: ["task-assignees", teamId, userId, openTaskIds],
     enabled: enabled && openTaskIds.length > 0,
     queryFn: async () => {
       const { data, error } = await getSupabase()
@@ -252,7 +252,7 @@ export function useTaskComments(
   const enabled = isSupabaseConfigured() && Boolean(taskId) && Boolean(teamId);
 
   const query = useInfiniteQuery({
-    queryKey: ["task-comments", taskId],
+    queryKey: ["task-comments", teamId, userId, taskId],
     enabled,
     initialPageParam: undefined as string | undefined,
     queryFn: async ({ pageParam }) => {
@@ -282,7 +282,7 @@ export function useTaskComments(
       if (!data || data.length === 0) throw new Error("Comment insert affected 0 rows");
       return data[0];
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["task-comments", taskId] }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["task-comments", teamId, userId, taskId] }),
   });
 
   return {

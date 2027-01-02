@@ -1,51 +1,14 @@
 import assert from "node:assert/strict";
 import { connectDb } from "./db-common.mjs";
 
-const USERS = {
-  alice: "11111111-1111-4111-8111-111111111111",
-  bob: "22222222-2222-4222-8222-222222222222",
-  carol: "33333333-3333-4333-8333-333333333333",
-  dave: "44444444-4444-4444-8444-444444444444",
-};
-
-async function asUser(client, userId, fn) {
-  await client.query("set local role authenticated");
-  await client.query("select set_config('request.jwt.claims', $1, true)", [
-    JSON.stringify({ sub: userId, role: "authenticated" }),
-  ]);
-  try {
-    return await fn();
-  } finally {
-    await client.query("reset role");
-    await client.query("select set_config('request.jwt.claims', '', true)");
-  }
-}
-
-async function expectThrows(client, fn, label) {
-  await client.query("savepoint sp_err");
-  let threw = false;
-  try {
-    await fn();
-  } catch {
-    threw = true;
-  } finally {
-    await client.query("rollback to savepoint sp_err");
-  }
-  assert.equal(threw, true, `Expected failure for: ${label}`);
-}
+import { USERS, asUser, expectThrows, seedTestUsers } from "./rls-harness.mjs";
 
 const client = await connectDb();
 try {
   await client.query("begin");
 
   // Seed 4 auth users inside rolled-back transaction
-  for (const [name, id] of Object.entries(USERS)) {
-    await client.query(
-      `insert into auth.users (id, instance_id, aud, role, email, encrypted_password, email_confirmed_at, raw_user_meta_data, created_at, updated_at)
-       values ($1, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', $2, '', now(), $3, now(), now())`,
-      [id, `${name}@roost-test.local`, JSON.stringify({ full_name: name })]
-    );
-  }
+  await seedTestUsers(client);
 
   // Alice creates Team A, Carol creates Team B
   const teamA = await asUser(client, USERS.alice, async () => {
@@ -161,14 +124,29 @@ try {
     );
   });
 
-  // 4. One team per user & last-admin guard
+  // 4. Second membership and last-admin guard
+  let creationError;
   await asUser(client, USERS.bob, async () => {
-    await expectThrows(
-      client,
-      () => client.query("select public.create_team('Second', 'second-team')"),
-      "create second team while in team"
-    );
+    await client.query("savepoint second_team");
+    try {
+      const { rows: [second] } = await client.query(
+        "select * from public.create_team('Second', 'second-team')"
+      );
+      const { rows } = await client.query(
+        "select team_id, role from public.team_members where user_id=$1 order by role", [USERS.bob]
+      );
+      assert.deepEqual(rows, [
+        { team_id: second.id, role: "admin" },
+        { team_id: teamA.id, role: "member" },
+      ]);
+    } catch (error) {
+      creationError = error;
+    } finally {
+      await client.query("rollback to second_team");
+      await client.query("release second_team");
+    }
   });
+
   await asUser(client, USERS.alice, async () => {
     await expectThrows(client, () => client.query("select public.leave_team()"), "last admin leave");
     await expectThrows(
@@ -208,7 +186,15 @@ try {
     assert.equal(teams.length, 0);
   });
 
-  console.log("All M1 RLS & team isolation checks passed (rolled back cleanly).");
+  if (creationError) {
+    console.log("[Phase 3] FAIL create second team while in team -", creationError.message);
+    process.exitCode = 1;
+  } else {
+    console.log("[Phase 3] PASS All M1 RLS & team isolation checks passed (rolled back cleanly).");
+  }
+} catch (error) {
+  console.log("[Phase 3] FAIL M1 RLS and team isolation -", error.message);
+  process.exitCode = 1;
 } finally {
   await client.query("rollback").catch(() => {});
   await client.end();

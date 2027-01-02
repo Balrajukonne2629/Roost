@@ -5,7 +5,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { MemberBadge } from "@/components/member-badge";
 import { useAuth } from "@/hooks/use-auth";
 import { useProfile } from "@/hooks/use-profile";
-import { useSessions } from "@/hooks/use-sessions";
+import { useSessionMetrics } from "@/hooks/use-sessions";
 import { useTeam } from "@/hooks/use-team";
 import { useTeamAnalytics } from "@/hooks/use-team-analytics";
 import { useTeamProfiles } from "@/hooks/use-team-profiles";
@@ -18,23 +18,27 @@ export const Route = createFileRoute("/analytics")({
 const fmtHours = (sec: number) => `${(sec / 3600).toFixed(1)}h`;
 
 function AnalyticsPage() {
-  const { user } = useAuth();
-  const { team } = useTeam(user?.id, user?.email);
-  const { getMember } = useTeamProfiles(team?.id);
+  const { user, loading } = useAuth();
+  const { team, isLoading: teamLoading } = useTeam(user?.id, user?.email);
+  const { getMember } = useTeamProfiles(team?.id, user?.id);
   const { profile } = useProfile(user?.id);
-  const { sessions } = useSessions(user?.id, team?.id);
+  const { sessions, error: sessionError, isLoading: sessionLoading } = useSessionMetrics(user?.id);
   const timeZone = profile?.timezone || "UTC";
-  const { summary, feed } = useTeamAnalytics(team?.id, timeZone);
+  const { summary, feed, isLoading, error } = useTeamAnalytics(team?.id, timeZone);
 
   const wellbeing = useMemo(
     () => computeWellbeingStats(sessions, new Date(), timeZone),
     [sessions, timeZone]
   );
 
+  if (sessionError) return <p role="alert">{sessionError.message}</p>;
+  if (loading || teamLoading || sessionLoading) return <p role="status">Loading analytics…</p>;
   if (!user || !team) {
     return (
       <div className="mx-auto max-w-lg rounded-xl border border-border bg-card p-5">
-        <p className="text-sm text-muted-foreground">Sign in and join a team to view analytics.</p>
+        <p className="text-sm text-muted-foreground">
+          {user ? "Join a team to view analytics." : "Sign in to view analytics."}
+        </p>
         <Button asChild className="mt-3">
           <Link to={!user ? "/auth" : "/onboarding"}>{!user ? "Sign in" : "Onboarding"}</Link>
         </Button>
@@ -44,6 +48,7 @@ function AnalyticsPage() {
 
   return (
     <div className="mx-auto max-w-3xl space-y-4">
+      <h1 className="page-heading">Analytics</h1>
       <Tabs defaultValue="wellbeing">
         <TabsList>
           <TabsTrigger value="wellbeing">Personal Wellbeing</TabsTrigger>
@@ -88,6 +93,8 @@ function AnalyticsPage() {
         </TabsContent>
 
         <TabsContent value="team" className="space-y-4">
+          {error ? <p role="alert">Could not load analytics for {team.name}. {error.message}</p>
+            : isLoading ? <p role="status">Loading {team.name} analytics…</p> : <>
           <div className="grid gap-3 sm:grid-cols-4">
             <div className="rounded-xl border border-border bg-card p-4">
               <div className="text-xs text-muted-foreground">Team today</div>
@@ -114,7 +121,7 @@ function AnalyticsPage() {
           </div>
 
           <section className="rounded-xl border border-border bg-card p-4">
-            <h2 className="text-sm font-semibold">Team Activity Feed</h2>
+            <h2 className="text-sm font-semibold">Team Activity Feed · {team.name}</h2>
             <div className="mt-3 space-y-2 text-sm">
               {feed.map((item) => (
                 <div key={`${item.kind}-${item.id}`} className="flex items-center justify-between gap-2">
@@ -130,6 +137,7 @@ function AnalyticsPage() {
               {feed.length === 0 && <p className="text-muted-foreground">No team activity yet.</p>}
             </div>
           </section>
+          </>}
         </TabsContent>
       </Tabs>
     </div>

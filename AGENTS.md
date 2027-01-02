@@ -1,52 +1,23 @@
-# Roost: Rules for the coding agent
+# Roost agent rules
 
-Read this file at the start of every task. Then read the task card. If they conflict, stop and ask.
+Work only in Updated_Project. Keep the old app read-only and never run its migrations. Ask before writing elsewhere. Never commit, discard, or overwrite unrelated work without authorization.
 
-## Project
-Roost is a multi-team study app. Vite SPA (React 19, TypeScript strict, TanStack Router and Query, Tailwind v4), Supabase backend, Capacitor Android, Tauri Windows.
+## Before editing
 
-Files that rule the project, in order of priority:
-1. `docs/DECISIONS.md` (locked decisions)
-2. The task card
-3. `docs/PRD.md`
-4. `docs/DATABASE_DESIGN.md`
-5. `docs/BUG_LEDGER.md` (bugs this build must not repeat)
+- Check Git status and history. Read the task, affected code, callers, tests, migrations and relevant docs. Read [PRD.md](PRD.md) and [the database design](docs/DATABASE_DESIGN.md). See [the handoff](docs/CURRENT_STATE.md) and [regression checks](docs/OLD_BUG_CHECK.md) for historical findings. Report conflicts with actual code and ask about unresolved product choices.
+- State assumptions, allowed files and how to verify each requirement. Keep one concern per branch. Avoid unrelated refactors, dependency additions and copying old files.
+- Keep Hive deterministic. Leave mentor and model work parked.
 
-The old app is read-only reference material. Its location is named in each task card. Never edit it.
+## Boundaries
 
-## How to work
-1. Investigate first. Read every file the card names, in full. Say which files you did not read.
-2. State your assumptions before changing anything.
-3. Make the smallest change that fully meets the acceptance criteria. No refactors outside the task. No touching working code.
-4. Use the `ponytail` skill for every build task. Run `ponytail-review` on your own diff before reporting.
-5. Stop and ask if the task needs a product decision that is not in `DECISIONS.md`.
+- Use disposable local Supabase or PostgreSQL only. Verify every target before connecting. Never trust linked project metadata, environment defaults or a remote override. Keep secrets out of Git and privileged keys out of clients.
+- Show exact migration SQL and wait for approval before applying it. Never edit applied migrations. Include team_id and team-aware RLS on new tables. Flag exceptions.
+- Enforce up to five memberships per user through a database insert trigger with a per-user lock. Allow one pending request per team and five pending requests per user. Require membership for team features, admin approval or invitation for admission, and last-admin handover per team unless deleting. Preserve original team attribution. Leaving stops and saves that team’s running session. Owners retain read-only session and goal history even with zero teams and can delete personal tasks. Keep personal tasks and study-session notes private even from admins. Team-task notes are shared.
+- Accept join requests by code only. Team IDs are for display and lookup. Keep direct invites available.
+- Calendar creator_id is immutable for everyone. Admins may edit and delete shared events.
+- Use team-scoped hooks for data access. Verify affected rows before success. Surface errors. Keep permissions, sessions and timers independent of localStorage as an authority.
+- Pass time and saved timezone into pure logic. Use shared day helpers and ResponsiveSheet. Check mobile dialogs at 360px with the keyboard open.
 
-## Hard rules
-1. Do not invent the database schema. Use `DATABASE_DESIGN.md`.
-2. Never edit an applied migration. Add a new one.
-3. Every table has row level security and a `team_id` where the data belongs to a team.
-4. Components never call Supabase directly. Data access goes through hooks that take the team.
-5. Every write must confirm a row was affected. Show success only when a row came back.
-6. No localStorage as a source of truth for timer, sessions, or permissions.
-7. Pure logic functions take "now" and timezone as arguments. No hidden `Date.now()`, no localStorage inside them.
-8. Day boundaries always use the user's saved timezone through the shared helper.
-9. Popups use the single `ResponsiveSheet` component. Test at 360 pixels wide with the keyboard open.
-10. Do not add a dependency unless the task lists it.
-11. No secrets, keys, or `.env` files in git. No service role key in client code.
-12. No demo login, no hardcoded user IDs, no Lovable packages.
-13. Do not copy an old file unless the task names it. Before copying: read all of it, list the ledger rows that apply, and fix them in the copy.
-14. Never swallow errors. Log them or show them.
+## Evidence
 
-## What to report at the end of every task
-1. Raw output of the test, typecheck, and build commands. Paste it as is. Do not summarize or predict output.
-2. The git diff or the list of changed files.
-3. The assumptions you made.
-4. The files you read, and the files you did not read.
-5. Anything you noticed but did not change.
-
-"Should work" is not a result. Passing tests alone is not a result. The task is done when the owner has run the live check on a real device or browser.
-
-## Style
-- Code and docs: normal, clear writing. Complete code, not fragments.
-- Commits: one task per commit or branch, message names the task ID.
-- Chat replies can be terse.
+Run focused checks after changes, then typecheck, lint, build and tests. Diagnose failures before retrying. Verify both allowed operations and denied reads and writes across two teams. No feature is complete without isolation tests and relevant device or browser checks. Review the diff. Report changed files, assumptions, unread files, exact commands and output, failures and remaining gaps. Never infer success from a previous report.

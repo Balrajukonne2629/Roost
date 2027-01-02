@@ -1,3 +1,4 @@
+import { Capacitor, registerPlugin } from "@capacitor/core";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -15,7 +16,12 @@ import {
   recordOldPasswordFailure,
 } from "@/lib/password-flow";
 import { useTheme } from "@/lib/theme";
+import { openSafeExternalUrl, parseSafeHttpUrl } from "@/lib/safe-url";
 import { APP_VERSION, isNewerVersion, type ReleaseInfo } from "@/lib/updates";
+
+const studyExport = registerPlugin<{
+  save(options: { csv: string }): Promise<{ cancelled?: boolean; downloads?: boolean }>;
+}>("StudyExport");
 
 export const Route = createFileRoute("/settings")({
   component: SettingsPage,
@@ -24,7 +30,8 @@ export const Route = createFileRoute("/settings")({
 function SettingsPage() {
   const { user, changePassword, signOut } = useAuth();
   const { team } = useTeam(user?.id, user?.email);
-  const { sessions } = useSessions(user?.id, team?.id);
+  const [exporting, setExporting] = useState(false);
+  const { exportHistory } = useSessions(user?.id, team?.id);
   const { theme, toggle } = useTheme();
 
   const [oldPassword, setOldPassword] = useState("");
@@ -49,7 +56,11 @@ function SettingsPage() {
       const res = await fetch(repoUrl);
       if (!res.ok) throw new Error(`Update check failed (${res.status})`);
       const data = (await res.json()) as ReleaseInfo;
-      setLatest(data);
+      const safeUrl = data.url ? parseSafeHttpUrl(data.url) : "";
+      if (data.url && !safeUrl) {
+        toast.error("Update manifest returned an unsafe download URL");
+      }
+      setLatest({ ...data, url: safeUrl ?? "" });
       toast.success(
         isNewerVersion(data.version, APP_VERSION)
           ? `Update available: v${data.version}`
@@ -62,20 +73,36 @@ function SettingsPage() {
     }
   }
 
-  function handleExportCsv() {
-    const csv = buildSessionsCsv(sessions);
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "roost-study-history.csv";
-    a.click();
-    URL.revokeObjectURL(url);
-    toast.success(`Exported ${sessions.length} session(s)`);
+  async function handleExportCsv() {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      const sessions = await exportHistory();
+      const csv = buildSessionsCsv(sessions);
+      if (Capacitor.getPlatform() === "android") {
+        const result = await studyExport.save({ csv });
+        if (!result.cancelled) {
+          toast.success(`Saved ${sessions.length} session(s)${result.downloads ? " to Downloads" : ""}`);
+        }
+        return;
+      }
+      const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "roost-study-history.csv";
+      a.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+      toast.info("CSV download requested");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not export study history");
+    } finally {
+      setExporting(false);
+    }
   }
 
   return (
     <div className="mx-auto max-w-xl space-y-5">
+      <h1 className="page-heading">Settings</h1>
       <section className="space-y-3 rounded-xl border border-border bg-card p-5">
         <div className="flex items-center justify-between">
           <div>
@@ -90,7 +117,13 @@ function SettingsPage() {
             {checking ? "Checking…" : "Check for updates"}
           </Button>
           {hasUpdate && latest?.url && (
-            <Button onClick={() => window.open(latest.url, "_blank", "noopener,noreferrer")}>
+            <Button
+              onClick={() => {
+                if (!openSafeExternalUrl(latest.url)) {
+                  toast.error("Blocked unsafe update URL");
+                }
+              }}
+            >
               Download update
             </Button>
           )}
@@ -114,7 +147,7 @@ function SettingsPage() {
           <section className="space-y-3 rounded-xl border border-border bg-card p-5">
             <h2 className="text-base font-semibold">Data & Team</h2>
             <div className="flex flex-wrap gap-2">
-              <Button variant="outline" onClick={handleExportCsv}>
+              <Button variant="outline" disabled={exporting} onClick={handleExportCsv}>
                 Export study history (CSV)
               </Button>
               <Button asChild variant="outline">
