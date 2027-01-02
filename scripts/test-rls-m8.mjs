@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
 import { withStorageUser } from "./storage-test-user.mjs";
 import { connectDb } from "./db-common.mjs";
+import { localTargets } from "./local-targets.mjs";
 import { USERS, asUser, expectThrows, seedTestUsers } from "./rls-harness.mjs";
 
+const { database, endpoint } = localTargets(process.env.SUPABASE_DB_URL, process.env.VITE_SUPABASE_URL);
+if (process.env.ROOST_RLS_TARGET !== "local-test" || database.pathname !== "/postgres" || endpoint.pathname !== "/") {
+  throw new Error("M8 requires the local Supabase test stack via scripts/run-rls.mjs");
+}
 assert.ok(process.env.VITE_SUPABASE_ANON_KEY, "Local anon key required for Storage tests");
 
 const client = await connectDb();
@@ -118,6 +123,7 @@ try {
 }
 
 // 7. Local Storage HTTP API checks: oversize (>2MB), wrong MIME, and cross-folder upload rejected
+// withStorageUser generates a fresh random password and removes the temporary account.
 await withStorageUser(async ({ supabase, userId }) => {
   const okPng = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   const ownPath = `${userId}/avatar.png`;

@@ -19,6 +19,7 @@ console.log("Local Supabase:", database.host, endpoint.host);
 
 const env = {
   ...process.env,
+  ROOST_RLS_TARGET: "local-test",
   SUPABASE_DB_URL: DB_URL,
   VITE_SUPABASE_URL: API_URL,
   VITE_SUPABASE_ANON_KEY: ANON_KEY,
